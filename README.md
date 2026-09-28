@@ -36,7 +36,24 @@ Add `--self-contained true` to the publish command if you don't want to install 
    the profile's browser, and sign in to Claude Desktop if that profile uses its own data folder.
 5. Optionally tick **Start with Windows**.
 
-Left- or right-click the icon to open the menu. The icon takes the color of the profile you used last, and that
+Left- or right-click the icon to open the menu.
+
+## One profile at a time
+
+Terminal, VS Code and Claude Desktop only ever run with one profile at a time. If you open, say, VS Code for
+Work while a Private VS Code window is still open, the switcher asks you to close the Private one first and
+waits (**Try again** / **Cancel**). It never closes anything for you, so unsaved work is safe.
+
+How it tells which profile is running, per tool:
+
+- **VS Code**: the `--user-data-dir` on the running `Code.exe`. A VS Code you started yourself, without the
+  switcher, doesn't count.
+- **Terminal**: shells the switcher opened (they carry the profile's `CLAUDE_CONFIG_DIR`). Other terminals don't count.
+- **Claude Desktop**: the `--user-data-dir` on the running Claude Desktop. One started without it belongs to the
+  profile(s) that have no `claudeDesktopUserDataDir`.
+
+The check only reads process names, paths and command lines; it never looks inside profile folders.
+claude.ai in the browser isn't checked, because each browser profile is already fully separate. The icon takes the color of the profile you used last, and that
 profile has a check mark in the menu.
 
 ## Profile fields
@@ -96,5 +113,6 @@ the terminal or VS Code will open, so a typo can't silently create a new, empty 
 |---|---|
 | `Program.cs` | Entry point; allows one running instance. |
 | `TrayApplicationContext.cs` | Tray icon, menu, "Start with Windows", icon drawing. |
+| `ProfileGuard.cs` | Finds tools already running with another profile. |
 | `Launcher.cs` | Starts the terminal, VS Code, browser and Claude Desktop; sets up profile folders. |
 | `Config.cs` | Reads and validates `profiles.json`; keeps `state.json`. |

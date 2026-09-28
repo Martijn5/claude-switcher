@@ -93,37 +93,86 @@ internal sealed class TrayApplicationContext : ApplicationContext
         {
             Checked = string.Equals(profile.Name, _state.LastProfile, StringComparison.OrdinalIgnoreCase),
         };
-        item.DropDownItems.Add("Open terminal", null, (_, _) => Run(profile, () => Launcher.OpenTerminal(profile)));
-        item.DropDownItems.Add("Open VS Code", null, (_, _) => Run(profile, () => Launcher.OpenVsCode(profile, config, folder: null)));
+        item.DropDownItems.Add("Open terminal", null, (_, _) =>
+            RunExclusive(AppKind.Terminal, profile, config, () => Launcher.OpenTerminal(profile)));
+        item.DropDownItems.Add("Open VS Code", null, (_, _) =>
+            RunExclusive(AppKind.VsCode, profile, config, () => Launcher.OpenVsCode(profile, config, folder: null)));
         item.DropDownItems.Add("Open VS Code in folder...", null, (_, _) => OpenVsCodeInFolder(profile, config));
         item.DropDownItems.Add("Open claude.ai", null, (_, _) => Run(profile, () => Launcher.OpenClaudeAi(profile)));
-        item.DropDownItems.Add("Open Claude Desktop", null, (_, _) => Run(profile, () => Launcher.OpenClaudeDesktop(profile, config)));
+        item.DropDownItems.Add("Open Claude Desktop", null, (_, _) =>
+            RunExclusive(AppKind.ClaudeDesktop, profile, config, () => Launcher.OpenClaudeDesktop(profile, config)));
         item.DropDownItems.Add(new ToolStripSeparator());
         item.DropDownItems.Add("Set up profile", null, (_, _) => Run(profile, () =>
             MessageBox.Show(Launcher.SetUpProfile(profile), AppName, MessageBoxButtons.OK, MessageBoxIcon.Information)));
         return item;
     }
 
-    private void OpenVsCodeInFolder(Profile profile, SwitcherConfig config)
-    {
-        using var dialog = new FolderBrowserDialog
+    private void OpenVsCodeInFolder(Profile profile, SwitcherConfig config) =>
+        RunExclusive(AppKind.VsCode, profile, config, () =>
         {
-            Description = $"Open a folder in VS Code ({profile.Name})",
-            UseDescriptionForTitle = true,
-            ShowNewFolderButton = true,
-        };
-        if (_state.LastFolders.TryGetValue(profile.Name, out string? lastFolder) && Directory.Exists(lastFolder))
-            dialog.InitialDirectory = lastFolder;
-        if (dialog.ShowDialog() != DialogResult.OK)
-            return;
+            using var dialog = new FolderBrowserDialog
+            {
+                Description = $"Open a folder in VS Code ({profile.Name})",
+                UseDescriptionForTitle = true,
+                ShowNewFolderButton = true,
+            };
+            if (_state.LastFolders.TryGetValue(profile.Name, out string? lastFolder) && Directory.Exists(lastFolder))
+                dialog.InitialDirectory = lastFolder;
+            if (dialog.ShowDialog() != DialogResult.OK)
+                throw new OperationCanceledException();
 
-        string folder = dialog.SelectedPath;
-        if (Run(profile, () => Launcher.OpenVsCode(profile, config, folder)))
+            Launcher.OpenVsCode(profile, config, dialog.SelectedPath);
+            _state.LastFolders[profile.Name] = dialog.SelectedPath;
+        });
+
+    /// <summary>Like <see cref="Run"/>, but first makes sure no other profile has this tool open.</summary>
+    private void RunExclusive(AppKind kind, Profile profile, SwitcherConfig config, Action action) =>
+        Run(profile, () =>
         {
-            _state.LastFolders[profile.Name] = folder;
-            _state.Save();
+            if (!OtherProfilesClosed(kind, profile, config))
+                throw new OperationCanceledException();
+            action();
+        });
+
+    /// <summary>
+    /// While another profile has <paramref name="kind"/> open, asks the user to close it first.
+    /// Returns false if they cancel. This keeps two profiles from ever running side by side in the same tool.
+    /// </summary>
+    private static bool OtherProfilesClosed(AppKind kind, Profile profile, SwitcherConfig config)
+    {
+        while (true)
+        {
+            List<Profile> others = ProfileGuard.FindOtherProfilesRunning(kind, profile, config);
+            if (others.Count == 0)
+                return true;
+
+            string names = JoinNames(others.Select(p => p.Name).ToList());
+            string text = kind switch
+            {
+                AppKind.VsCode =>
+                    $"VS Code is still open with the {names} profile. Close all of its windows, then choose Try again.",
+                AppKind.Terminal =>
+                    $"A terminal with the {names} profile is still open. Close those tabs (or type exit), then choose Try again.",
+                _ =>
+                    $"Claude Desktop is still running with the {names} profile. Quit it completely (from its tray icon or the File menu), then choose Try again.",
+            };
+            var tryAgain = new TaskDialogButton("Try again");
+            var page = new TaskDialogPage
+            {
+                Caption = AppName,
+                Icon = TaskDialogIcon.Warning,
+                Heading = $"Close {names} first",
+                Text = $"{text}\n\nThis keeps {profile.Name} and {names} from mixing.",
+                Buttons = { tryAgain, TaskDialogButton.Cancel },
+                DefaultButton = tryAgain,
+            };
+            if (TaskDialog.ShowDialog(page) != tryAgain)
+                return false;
         }
     }
+
+    private static string JoinNames(IReadOnlyList<string> names) =>
+        names.Count == 1 ? names[0] : string.Join(", ", names.Take(names.Count - 1)) + " and " + names[^1];
 
     /// <summary>Runs a profile action, shows any error, and remembers the profile as last used on success.</summary>
     private bool Run(Profile profile, Action action)
@@ -131,6 +180,10 @@ internal sealed class TrayApplicationContext : ApplicationContext
         try
         {
             action();
+        }
+        catch (OperationCanceledException)
+        {
+            return false;
         }
         catch (LaunchException ex)
         {

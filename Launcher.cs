@@ -103,8 +103,7 @@ internal static class Launcher
 
     public static void OpenClaudeDesktop(Profile profile, SwitcherConfig config)
     {
-        string exe = PathUtil.Expand(config.ClaudeDesktopExe)
-            ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "AnthropicClaude", "claude.exe");
+        string exe = ResolveClaudeDesktopExe(config);
         if (!File.Exists(exe))
             throw new LaunchException($"Claude Desktop was not found at:\n{exe}\n\nInstall it, or set \"claudeDesktopExe\" in profiles.json.");
 
@@ -122,6 +121,10 @@ internal static class Launcher
 
         Start(CreateStartInfo(exe, args, configDir), "Claude Desktop");
     }
+
+    internal static string ResolveClaudeDesktopExe(SwitcherConfig config) =>
+        PathUtil.Expand(config.ClaudeDesktopExe)
+        ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "AnthropicClaude", "claude.exe");
 
     /// <summary>Creates the profile's folders if they are missing. Only checks and creates directories.</summary>
     public static string SetUpProfile(Profile profile)
