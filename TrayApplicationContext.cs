@@ -1,0 +1,312 @@
+using System.Diagnostics;
+using System.Drawing.Drawing2D;
+using System.Reflection;
+using System.Runtime.InteropServices;
+using Microsoft.Win32;
+
+namespace ClaudeSwitcher;
+
+internal sealed class TrayApplicationContext : ApplicationContext
+{
+    private const string AppName = "Claude Switcher";
+    private static readonly Color NeutralColor = Color.FromArgb(0x6B, 0x72, 0x80);
+
+    private readonly NotifyIcon _tray;
+    private readonly ContextMenuStrip _menu = new();
+    private readonly List<Image> _menuImages = new();
+    private readonly AppState _state = AppState.Load();
+    private SwitcherConfig _config = new();
+    private string? _configError;
+    private Icon? _icon;
+    private Color? _iconColor;
+
+    public TrayApplicationContext()
+    {
+        StartupRegistration.RefreshPathIfEnabled();
+
+        _tray = new NotifyIcon { ContextMenuStrip = _menu, Text = AppName };
+        _tray.MouseUp += OnTrayMouseUp;
+        // Re-read profiles.json every time the menu opens, so edits apply without a restart.
+        _menu.Opening += (_, e) =>
+        {
+            LoadConfig();
+            BuildMenu();
+            UpdateTrayIcon();
+            e.Cancel = false;
+        };
+
+        LoadConfig();
+        BuildMenu();
+        UpdateTrayIcon();
+        _tray.Visible = true;
+
+        if (_configError is not null)
+            ShowWarning(_configError);
+    }
+
+    private void LoadConfig()
+    {
+        try
+        {
+            _config = ConfigStore.Load();
+            _configError = null;
+        }
+        catch (Exception ex) when (ex is ConfigException or IOException or UnauthorizedAccessException)
+        {
+            _config = new SwitcherConfig();
+            _configError = ex.Message;
+        }
+    }
+
+    private void BuildMenu()
+    {
+        _menu.SuspendLayout();
+        foreach (ToolStripItem item in _menu.Items.Cast<ToolStripItem>().ToList())
+            item.Dispose();
+        _menu.Items.Clear();
+        foreach (Image image in _menuImages)
+            image.Dispose();
+        _menuImages.Clear();
+
+        if (_configError is not null)
+            _menu.Items.Add(new ToolStripMenuItem("profiles.json has an error (click to edit)", null, (_, _) => EditProfiles()) { ForeColor = Color.Firebrick });
+        else if (_config.Profiles.Count == 0)
+            _menu.Items.Add(new ToolStripMenuItem("No profiles in profiles.json") { Enabled = false });
+
+        foreach (Profile profile in _config.Profiles)
+            _menu.Items.Add(BuildProfileMenu(profile, _config));
+
+        _menu.Items.Add(new ToolStripSeparator());
+        _menu.Items.Add("Edit profiles...", null, (_, _) => EditProfiles());
+        _menu.Items.Add(new ToolStripMenuItem("Start with Windows", null, (_, _) => ToggleStartup()) { Checked = StartupRegistration.IsEnabled() });
+        _menu.Items.Add(new ToolStripSeparator());
+        _menu.Items.Add("Exit", null, (_, _) => ExitThread());
+        _menu.ResumeLayout();
+    }
+
+    private ToolStripMenuItem BuildProfileMenu(Profile profile, SwitcherConfig config)
+    {
+        Image swatch = IconFactory.CreateSwatch(profile.Color, 16);
+        _menuImages.Add(swatch);
+
+        var item = new ToolStripMenuItem(profile.Name, swatch)
+        {
+            Checked = string.Equals(profile.Name, _state.LastProfile, StringComparison.OrdinalIgnoreCase),
+        };
+        item.DropDownItems.Add("Open terminal", null, (_, _) => Run(profile, () => Launcher.OpenTerminal(profile)));
+        item.DropDownItems.Add("Open VS Code", null, (_, _) => Run(profile, () => Launcher.OpenVsCode(profile, config, folder: null)));
+        item.DropDownItems.Add("Open VS Code in folder...", null, (_, _) => OpenVsCodeInFolder(profile, config));
+        item.DropDownItems.Add("Open claude.ai", null, (_, _) => Run(profile, () => Launcher.OpenClaudeAi(profile)));
+        item.DropDownItems.Add("Open Claude Desktop", null, (_, _) => Run(profile, () => Launcher.OpenClaudeDesktop(profile, config)));
+        item.DropDownItems.Add(new ToolStripSeparator());
+        item.DropDownItems.Add("Set up profile", null, (_, _) => Run(profile, () =>
+            MessageBox.Show(Launcher.SetUpProfile(profile), AppName, MessageBoxButtons.OK, MessageBoxIcon.Information)));
+        return item;
+    }
+
+    private void OpenVsCodeInFolder(Profile profile, SwitcherConfig config)
+    {
+        using var dialog = new FolderBrowserDialog
+        {
+            Description = $"Open a folder in VS Code ({profile.Name})",
+            UseDescriptionForTitle = true,
+            ShowNewFolderButton = true,
+        };
+        if (_state.LastFolders.TryGetValue(profile.Name, out string? lastFolder) && Directory.Exists(lastFolder))
+            dialog.InitialDirectory = lastFolder;
+        if (dialog.ShowDialog() != DialogResult.OK)
+            return;
+
+        string folder = dialog.SelectedPath;
+        if (Run(profile, () => Launcher.OpenVsCode(profile, config, folder)))
+        {
+            _state.LastFolders[profile.Name] = folder;
+            _state.Save();
+        }
+    }
+
+    /// <summary>Runs a profile action, shows any error, and remembers the profile as last used on success.</summary>
+    private bool Run(Profile profile, Action action)
+    {
+        try
+        {
+            action();
+        }
+        catch (LaunchException ex)
+        {
+            ShowWarning(ex.Message);
+            return false;
+        }
+        catch (Exception ex)
+        {
+            ShowWarning($"Something went wrong: {ex.Message}");
+            return false;
+        }
+
+        _state.LastProfile = profile.Name;
+        _state.Save();
+        UpdateTrayIcon();
+        return true;
+    }
+
+    private void UpdateTrayIcon()
+    {
+        Profile? last = _config.Profiles.FirstOrDefault(p => string.Equals(p.Name, _state.LastProfile, StringComparison.OrdinalIgnoreCase));
+        _tray.Text = last is null ? AppName : Truncate($"{AppName}: {last.Name}", 127);
+
+        Color color = last?.Color ?? NeutralColor;
+        if (_icon is not null && _iconColor == color)
+            return;
+        Icon? old = _icon;
+        _icon = IconFactory.CreateTrayIcon(color, SystemInformation.SmallIconSize.Width);
+        _iconColor = color;
+        _tray.Icon = _icon;
+        old?.Dispose();
+    }
+
+    private void EditProfiles()
+    {
+        try
+        {
+            ConfigStore.EnsureExists();
+            var psi = new ProcessStartInfo("notepad.exe") { UseShellExecute = false };
+            psi.ArgumentList.Add(AppPaths.ProfilesFile);
+            Process.Start(psi)?.Dispose();
+        }
+        catch (Exception ex)
+        {
+            ShowWarning($"Could not open {AppPaths.ProfilesFile}: {ex.Message}");
+        }
+    }
+
+    private static void ToggleStartup()
+    {
+        try
+        {
+            StartupRegistration.SetEnabled(!StartupRegistration.IsEnabled());
+        }
+        catch (Exception ex)
+        {
+            ShowWarning($"Could not change the startup setting: {ex.Message}");
+        }
+    }
+
+    private void OnTrayMouseUp(object? sender, MouseEventArgs e)
+    {
+        if (e.Button != MouseButtons.Left)
+            return;
+        // NotifyIcon only opens its menu on right-click; reuse its own (non-public) method for left-click.
+        typeof(NotifyIcon).GetMethod("ShowContextMenu", BindingFlags.Instance | BindingFlags.NonPublic)?.Invoke(_tray, null);
+    }
+
+    private static void ShowWarning(string message) =>
+        MessageBox.Show(message, AppName, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+
+    private static string Truncate(string text, int max) => text.Length <= max ? text : text[..max];
+
+    protected override void ExitThreadCore()
+    {
+        _tray.Visible = false;
+        _tray.Dispose();
+        _menu.Dispose();
+        _icon?.Dispose();
+        foreach (Image image in _menuImages)
+            image.Dispose();
+        base.ExitThreadCore();
+    }
+}
+
+/// <summary>"Start with Windows" via HKCU\Software\Microsoft\Windows\CurrentVersion\Run.</summary>
+internal static class StartupRegistration
+{
+    private const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
+    private const string ValueName = "ClaudeSwitcher";
+
+    private static string Command => $"\"{Environment.ProcessPath}\"";
+
+    public static bool IsEnabled()
+    {
+        using RegistryKey? key = Registry.CurrentUser.OpenSubKey(RunKey);
+        return key?.GetValue(ValueName) is string value && value.Length > 0;
+    }
+
+    public static void SetEnabled(bool enabled)
+    {
+        using RegistryKey key = Registry.CurrentUser.CreateSubKey(RunKey);
+        if (enabled)
+            key.SetValue(ValueName, Command);
+        else
+            key.DeleteValue(ValueName, throwOnMissingValue: false);
+    }
+
+    /// <summary>If the exe was moved since startup was enabled, point the Run entry at the new location.</summary>
+    public static void RefreshPathIfEnabled()
+    {
+        try
+        {
+            using RegistryKey? key = Registry.CurrentUser.OpenSubKey(RunKey, writable: true);
+            if (key?.GetValue(ValueName) is string value && value.Length > 0 && !string.Equals(value, Command, StringComparison.OrdinalIgnoreCase))
+                key.SetValue(ValueName, Command);
+        }
+        catch (Exception ex) when (ex is UnauthorizedAccessException or System.Security.SecurityException or IOException)
+        {
+            // Leave the entry as it is.
+        }
+    }
+}
+
+/// <summary>Draws the tray icon (a Claude-style spark on a disc in the profile color) and menu swatches.</summary>
+internal static class IconFactory
+{
+    public static Icon CreateTrayIcon(Color color, int size)
+    {
+        using var bitmap = new Bitmap(size, size);
+        using (Graphics g = Graphics.FromImage(bitmap))
+        {
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            g.Clear(Color.Transparent);
+
+            float inset = size * 0.03f;
+            using (var fill = new SolidBrush(color))
+                g.FillEllipse(fill, inset, inset, size - 2 * inset, size - 2 * inset);
+
+            float center = size / 2f;
+            float radius = size * 0.29f;
+            using var pen = new Pen(Color.White, Math.Max(1.6f, size * 0.1f)) { StartCap = LineCap.Round, EndCap = LineCap.Round };
+            for (int i = 0; i < 4; i++)
+            {
+                double angle = Math.PI / 4 * i;
+                float dx = (float)Math.Cos(angle) * radius;
+                float dy = (float)Math.Sin(angle) * radius;
+                g.DrawLine(pen, center - dx, center - dy, center + dx, center + dy);
+            }
+        }
+
+        IntPtr handle = bitmap.GetHicon();
+        try
+        {
+            using Icon borrowed = Icon.FromHandle(handle);
+            return (Icon)borrowed.Clone();
+        }
+        finally
+        {
+            DestroyIcon(handle);
+        }
+    }
+
+    public static Image CreateSwatch(Color color, int size)
+    {
+        var bitmap = new Bitmap(size, size);
+        using Graphics g = Graphics.FromImage(bitmap);
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        g.Clear(Color.Transparent);
+        using var fill = new SolidBrush(color);
+        float inset = size * 0.15f;
+        g.FillEllipse(fill, inset, inset, size - 2 * inset, size - 2 * inset);
+        return bitmap;
+    }
+
+    [DllImport("user32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool DestroyIcon(IntPtr handle);
+}

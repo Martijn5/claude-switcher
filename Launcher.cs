@@ -1,0 +1,280 @@
+using System.ComponentModel;
+using System.Diagnostics;
+using System.Text;
+using System.Text.RegularExpressions;
+
+namespace ClaudeSwitcher;
+
+/// <summary>An error meant for the user; its message is shown as-is.</summary>
+internal sealed class LaunchException(string message) : Exception(message);
+
+/// <summary>
+/// Starts tools for a profile. CLAUDE_CONFIG_DIR is only ever set in the environment block of the
+/// process we start, never machine- or user-wide. Nothing here opens files inside the profile
+/// folders, so credential files and tokens are never read, copied or changed.
+/// </summary>
+internal static class Launcher
+{
+    private const string ClaudeConfigDirVariable = "CLAUDE_CONFIG_DIR";
+    private const string ClaudeUrl = "https://claude.ai/";
+
+    public static void OpenTerminal(Profile profile)
+    {
+        string configDir = RequireExistingDir(profile, profile.ClaudeConfigDir, "claudeConfigDir");
+        string shell = PathUtil.FindOnPath("pwsh.exe") is not null ? "pwsh.exe" : "powershell.exe";
+        // Windows Terminal treats ';' as a command separator, so keep it out of the title.
+        string title = $"Claude - {profile.Name}".Replace(';', ',');
+        string[] shellArgs = ["-NoLogo", "-NoExit", "-EncodedCommand", EncodePowerShell(BuildShellInit(profile.Name, configDir, title))];
+
+        string? windowsTerminal = FindWindowsTerminal();
+        if (windowsTerminal is not null)
+        {
+            string[] wtArgs =
+            [
+                "-w", "new", "new-tab",
+                "--title", title, "--suppressApplicationTitle",
+                "--tabColor", profile.HexColor,
+                "-d", PathUtil.Home,
+                shell, .. shellArgs,
+            ];
+            try
+            {
+                Process.Start(CreateStartInfo(windowsTerminal, wtArgs, configDir))?.Dispose();
+                return;
+            }
+            catch (Win32Exception)
+            {
+                // Fall through to plain PowerShell.
+            }
+        }
+
+        Start(CreateStartInfo(shell, shellArgs, configDir), "PowerShell");
+    }
+
+    public static void OpenVsCode(Profile profile, SwitcherConfig config, string? folder)
+    {
+        string configDir = RequireExistingDir(profile, profile.ClaudeConfigDir, "claudeConfigDir");
+        string userDataDir = RequireExistingDir(profile, profile.VscodeUserDataDir, "vscodeUserDataDir");
+        string extensionsDir = RequireExistingDir(profile, profile.VscodeExtensionsDir, "vscodeExtensionsDir");
+        string code = FindVsCode(config);
+
+        var args = new List<string> { "--user-data-dir", userDataDir, "--extensions-dir", extensionsDir };
+        if (folder is not null)
+            args.Add(folder);
+
+        ProcessStartInfo psi;
+        if (IsBatchFile(code))
+        {
+            // code.cmd is a batch file, so it runs through cmd.exe. Build that command line ourselves
+            // so every argument is quoted exactly once. /s strips only the outer pair of quotes.
+            var commandLine = new StringBuilder("/d /s /c \"").Append(CmdQuote(code));
+            foreach (string arg in args)
+                commandLine.Append(' ').Append(CmdQuote(arg));
+            commandLine.Append('"');
+            psi = new ProcessStartInfo(Environment.GetEnvironmentVariable("ComSpec") ?? "cmd.exe", commandLine.ToString())
+            {
+                CreateNoWindow = true,
+            };
+        }
+        else
+        {
+            psi = new ProcessStartInfo(code);
+            foreach (string arg in args)
+                psi.ArgumentList.Add(arg);
+        }
+
+        psi.UseShellExecute = false;
+        psi.WorkingDirectory = folder ?? PathUtil.Home;
+        psi.Environment[ClaudeConfigDirVariable] = configDir;
+        Start(psi, "VS Code");
+    }
+
+    public static void OpenClaudeAi(Profile profile)
+    {
+        string browser = RequireValue(profile, profile.BrowserExe, "browserExe");
+        if (!File.Exists(browser))
+            throw new LaunchException($"The browser for \"{profile.Name}\" was not found:\n{browser}\n\nCheck \"browserExe\" in profiles.json.");
+        string profileDirectory = profile.BrowserProfileDirectory?.Trim() ?? "";
+        if (profileDirectory.Length == 0)
+            throw new LaunchException($"\"browserProfileDirectory\" is not set for profile \"{profile.Name}\" in profiles.json.");
+
+        Start(CreateStartInfo(browser, [$"--profile-directory={profileDirectory}", ClaudeUrl], claudeConfigDir: null), "the browser");
+    }
+
+    public static void OpenClaudeDesktop(Profile profile, SwitcherConfig config)
+    {
+        string exe = PathUtil.Expand(config.ClaudeDesktopExe)
+            ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "AnthropicClaude", "claude.exe");
+        if (!File.Exists(exe))
+            throw new LaunchException($"Claude Desktop was not found at:\n{exe}\n\nInstall it, or set \"claudeDesktopExe\" in profiles.json.");
+
+        var args = new List<string>();
+        if (PathUtil.Expand(profile.ClaudeDesktopUserDataDir) is not null)
+        {
+            string userDataDir = RequireExistingDir(profile, profile.ClaudeDesktopUserDataDir, "claudeDesktopUserDataDir");
+            args.Add($"--user-data-dir={userDataDir}");
+        }
+
+        // Claude Desktop can start Claude Code, so it gets the profile's config dir too (child process only).
+        string? configDir = PathUtil.Expand(profile.ClaudeConfigDir);
+        if (configDir is not null && !Directory.Exists(configDir))
+            configDir = null;
+
+        Start(CreateStartInfo(exe, args, configDir), "Claude Desktop");
+    }
+
+    /// <summary>Creates the profile's folders if they are missing. Only checks and creates directories.</summary>
+    public static string SetUpProfile(Profile profile)
+    {
+        var report = new StringBuilder($"Profile \"{profile.Name}\"\n\n");
+        (string Field, string? Value, bool Optional)[] folders =
+        [
+            ("claudeConfigDir", profile.ClaudeConfigDir, false),
+            ("vscodeUserDataDir", profile.VscodeUserDataDir, false),
+            ("vscodeExtensionsDir", profile.VscodeExtensionsDir, false),
+            ("claudeDesktopUserDataDir", profile.ClaudeDesktopUserDataDir, true),
+        ];
+
+        foreach (var (field, value, optional) in folders)
+        {
+            string? path = PathUtil.Expand(value);
+            if (path is null)
+            {
+                report.AppendLine(optional ? $"{field}: not set (optional)" : $"{field}: not set in profiles.json");
+                continue;
+            }
+            if (!Path.IsPathFullyQualified(path))
+            {
+                report.AppendLine($"{field}: not an absolute path, skipped ({path})");
+                continue;
+            }
+            try
+            {
+                if (Directory.Exists(path))
+                {
+                    report.AppendLine($"{field}: already exists\n    {path}");
+                }
+                else
+                {
+                    Directory.CreateDirectory(path);
+                    report.AppendLine($"{field}: created\n    {path}");
+                }
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException)
+            {
+                report.AppendLine($"{field}: could not create ({ex.Message})\n    {path}");
+            }
+        }
+
+        string? browser = PathUtil.Expand(profile.BrowserExe);
+        report.AppendLine(browser is not null && File.Exists(browser)
+            ? $"browserExe: found (the browser creates \"{profile.BrowserProfileDirectory}\" itself on first use)"
+            : $"browserExe: not found ({browser ?? "not set"})");
+        return report.ToString().TrimEnd();
+    }
+
+    private static ProcessStartInfo CreateStartInfo(string fileName, IEnumerable<string> args, string? claudeConfigDir)
+    {
+        var psi = new ProcessStartInfo(fileName)
+        {
+            UseShellExecute = false,
+            WorkingDirectory = PathUtil.Home,
+        };
+        foreach (string arg in args)
+            psi.ArgumentList.Add(arg);
+        if (claudeConfigDir is not null)
+            psi.Environment[ClaudeConfigDirVariable] = claudeConfigDir;
+        return psi;
+    }
+
+    private static void Start(ProcessStartInfo psi, string what)
+    {
+        try
+        {
+            Process.Start(psi)?.Dispose();
+        }
+        catch (Win32Exception ex)
+        {
+            throw new LaunchException($"Could not start {what}: {ex.Message}");
+        }
+    }
+
+    private static string RequireValue(Profile profile, string? raw, string field)
+    {
+        string? value = PathUtil.Expand(raw);
+        if (value is null)
+            throw new LaunchException($"\"{field}\" is not set for profile \"{profile.Name}\" in profiles.json.");
+        if (!Path.IsPathFullyQualified(value))
+            throw new LaunchException($"\"{field}\" for profile \"{profile.Name}\" must be an absolute path:\n{value}");
+        return value;
+    }
+
+    private static string RequireExistingDir(Profile profile, string? raw, string field)
+    {
+        string dir = RequireValue(profile, raw, field);
+        if (!Directory.Exists(dir))
+            throw new LaunchException($"The {field} folder for \"{profile.Name}\" does not exist yet:\n{dir}\n\nUse \"Set up profile\" to create it.");
+        return dir;
+    }
+
+    private static string? FindWindowsTerminal()
+    {
+        string alias = Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Microsoft", "WindowsApps", "wt.exe");
+        return PathUtil.FindOnPath("wt.exe") ?? (File.Exists(alias) ? alias : null);
+    }
+
+    private static string FindVsCode(SwitcherConfig config)
+    {
+        string? configured = PathUtil.Expand(config.VscodeCommand);
+        if (configured is not null)
+        {
+            return File.Exists(configured)
+                ? configured
+                : throw new LaunchException($"\"vscodeCommand\" in profiles.json points to a file that does not exist:\n{configured}");
+        }
+
+        string[] candidates =
+        [
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Programs", "Microsoft VS Code", "bin", "code.cmd"),
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "Microsoft VS Code", "bin", "code.cmd"),
+        ];
+        return PathUtil.FindOnPath("code.cmd")
+            ?? candidates.FirstOrDefault(File.Exists)
+            ?? throw new LaunchException("Could not find VS Code (code.cmd). Set \"vscodeCommand\" in profiles.json.");
+    }
+
+    private static bool IsBatchFile(string path) =>
+        path.EndsWith(".cmd", StringComparison.OrdinalIgnoreCase) || path.EndsWith(".bat", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// Quotes one argument for a cmd.exe command line that ends up in an MSVC-style argv parser (Code.exe).
+    /// Inside quotes, cmd leaves &amp; | &lt; &gt; ^ alone, but it still expands %VAR% and cannot escape a quote.
+    /// </summary>
+    internal static string CmdQuote(string arg)
+    {
+        if (arg.IndexOfAny(['"', '%', '\r', '\n']) >= 0)
+            throw new LaunchException($"This path contains \" or %, which can't be passed safely to code.cmd:\n{arg}\n\nSet \"vscodeCommand\" to Code.exe instead, or rename the folder.");
+        // Backslashes right before the closing quote would escape it for Code.exe, so double them.
+        int trailingBackslashes = arg.Length - arg.TrimEnd('\\').Length;
+        return "\"" + arg + new string('\\', trailingBackslashes) + "\"";
+    }
+
+    /// <summary>Single-quoted PowerShell literal. PowerShell also treats typographic single quotes as quotes.</summary>
+    internal static string PsQuote(string value) =>
+        "'" + Regex.Replace(value, "['‘’‚‛]", "$0$0") + "'";
+
+    /// <summary>
+    /// The variable is also set inside the shell itself: Windows Terminal may host the new window in an
+    /// already-running process, and then the environment we pass to wt.exe is not guaranteed to reach it.
+    /// </summary>
+    internal static string BuildShellInit(string profileName, string configDir, string title) =>
+        $"""
+        $env:{ClaudeConfigDirVariable} = {PsQuote(configDir)}
+        $Host.UI.RawUI.WindowTitle = {PsQuote(title)}
+        Write-Host ('Claude profile: ' + {PsQuote(profileName)}) -ForegroundColor Cyan
+        Write-Host ('{ClaudeConfigDirVariable} = ' + $env:{ClaudeConfigDirVariable}) -ForegroundColor DarkGray
+        """;
+
+    internal static string EncodePowerShell(string script) => Convert.ToBase64String(Encoding.Unicode.GetBytes(script));
+}

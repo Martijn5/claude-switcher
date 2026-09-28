@@ -1,0 +1,31 @@
+// Copy to %APPDATA%\ClaudeSwitcher\profiles.json (the app also writes a starter file there on first run).
+// Paths may use %ENVIRONMENT_VARIABLES% and a leading ~ for your user folder. Comments are allowed.
+{
+  // Optional. Found automatically on PATH or in the default install folders when left out.
+  // "vscodeCommand": "%LOCALAPPDATA%\\Programs\\Microsoft VS Code\\bin\\code.cmd",
+  // Optional. Defaults to %LOCALAPPDATA%\AnthropicClaude\claude.exe.
+  // "claudeDesktopExe": "%LOCALAPPDATA%\\AnthropicClaude\\claude.exe",
+
+  "profiles": [
+    {
+      "name": "Private",
+      "trayColor": "#D97757",
+      "claudeConfigDir": "%USERPROFILE%\\.claude-private",
+      "vscodeUserDataDir": "%LOCALAPPDATA%\\ClaudeSwitcher\\Private\\vscode-data",
+      "vscodeExtensionsDir": "%LOCALAPPDATA%\\ClaudeSwitcher\\Private\\vscode-extensions",
+      "browserExe": "%ProgramFiles%\\Google\\Chrome\\Application\\chrome.exe",
+      "browserProfileDirectory": "Default"
+      // No claudeDesktopUserDataDir: Claude Desktop uses its normal data folder for this profile.
+    },
+    {
+      "name": "Work",
+      "trayColor": "#2563EB",
+      "claudeConfigDir": "%USERPROFILE%\\.claude-work",
+      "vscodeUserDataDir": "%LOCALAPPDATA%\\ClaudeSwitcher\\Work\\vscode-data",
+      "vscodeExtensionsDir": "%LOCALAPPDATA%\\ClaudeSwitcher\\Work\\vscode-extensions",
+      "browserExe": "%ProgramFiles(x86)%\\Microsoft\\Edge\\Application\\msedge.exe",
+      "browserProfileDirectory": "Profile 1",
+      "claudeDesktopUserDataDir": "%LOCALAPPDATA%\\ClaudeSwitcher\\Work\\claude-desktop"
+    }
+  ]
+}

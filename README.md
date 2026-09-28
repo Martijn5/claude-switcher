@@ -1,0 +1,100 @@
+# Claude Switcher
+
+A small Windows tray app for switching between Claude accounts (for example **Private** and **Work**).
+Each profile gets its own Claude Code config folder, VS Code data and extensions, browser profile and,
+optionally, its own Claude Desktop data folder. Nothing is changed globally: `CLAUDE_CONFIG_DIR` is only set
+in the environment of the program the switcher starts.
+
+## Requirements
+
+- Windows 10 or 11
+- [.NET 8 Desktop Runtime](https://dotnet.microsoft.com/download/dotnet/8.0) to run it, or the .NET 8 SDK to build it
+- Whatever you want to launch: Windows Terminal (optional, falls back to PowerShell), VS Code,
+  a Chromium-based browser (Chrome, Edge, Brave, Vivaldi) and Claude Desktop
+
+## Build
+
+From the folder that contains `ClaudeSwitcher.csproj`:
+
+```powershell
+dotnet build -c Release
+# or a single ClaudeSwitcher.exe:
+dotnet publish -c Release -r win-x64 --self-contained false -p:PublishSingleFile=true -o publish
+```
+
+Add `--self-contained true` to the publish command if you don't want to install the .NET runtime
+(the exe gets much bigger).
+
+## Setup
+
+1. Put `ClaudeSwitcher.exe` somewhere permanent, for example `%LOCALAPPDATA%\Programs\ClaudeSwitcher\`, and run it.
+   On first run it writes a starter `%APPDATA%\ClaudeSwitcher\profiles.json` with a Private and a Work profile.
+2. Click the tray icon, choose **Edit profiles...** and adjust the paths. `profiles.example.json` shows every
+   option. Changes apply the next time you open the menu.
+3. For each profile, choose **Set up profile**. It creates the missing folders and tells you what it found.
+4. Sign in once per profile: open a terminal from the profile and run `claude` (then `/login`), open claude.ai in
+   the profile's browser, and sign in to Claude Desktop if that profile uses its own data folder.
+5. Optionally tick **Start with Windows**.
+
+Left- or right-click the icon to open the menu. The icon takes the color of the profile you used last, and that
+profile has a check mark in the menu.
+
+## Profile fields
+
+| Field | Required | What it does |
+|---|---|---|
+| `name` | yes | Menu label. Must be unique. |
+| `trayColor` | yes | `#RRGGBB` or a color name. Used for the tray icon and the Windows Terminal tab. |
+| `claudeConfigDir` | for terminal and VS Code | Passed to Claude Code as `CLAUDE_CONFIG_DIR`. |
+| `vscodeUserDataDir` | for VS Code | Passed as `--user-data-dir`. |
+| `vscodeExtensionsDir` | for VS Code | Passed as `--extensions-dir`. |
+| `browserExe` | for claude.ai | Full path to a Chromium-based browser. |
+| `browserProfileDirectory` | for claude.ai | Browser profile folder name, such as `Default` or `Profile 1`. |
+| `claudeDesktopUserDataDir` | no | Passed to Claude Desktop as `--user-data-dir`. Leave it out to use Claude Desktop's normal data. |
+
+Top-level options, both optional: `vscodeCommand` (path to `code.cmd` or `Code.exe`) and `claudeDesktopExe`
+(defaults to `%LOCALAPPDATA%\AnthropicClaude\claude.exe`).
+
+Paths can use environment variables (`%USERPROFILE%`) and a leading `~`. Profile folders must exist before
+the terminal or VS Code will open, so a typo can't silently create a new, empty profile. Use **Set up profile**.
+
+## What each menu item does
+
+- **Open terminal**: opens a new Windows Terminal window (or PowerShell if Windows Terminal isn't installed) in your
+  user folder with `CLAUDE_CONFIG_DIR` set for that shell. Uses `pwsh` when installed, otherwise Windows PowerShell.
+- **Open VS Code** / **Open VS Code in folder...**: runs `code.cmd --user-data-dir ... --extensions-dir ... [folder]`
+  with `CLAUDE_CONFIG_DIR` set for VS Code, so the Claude Code extension and VS Code's terminals use the profile.
+  The folder picker remembers the last folder per profile.
+- **Open claude.ai**: starts the browser with `--profile-directory=<browserProfileDirectory> https://claude.ai/`.
+- **Open Claude Desktop**: starts Claude Desktop, with `--user-data-dir=<dir>` when `claudeDesktopUserDataDir` is set.
+  `CLAUDE_CONFIG_DIR` is set for it too, when the folder exists.
+- **Set up profile**: creates `claudeConfigDir`, `vscodeUserDataDir`, `vscodeExtensionsDir` and
+  `claudeDesktopUserDataDir` if they're missing, and checks that `browserExe` exists.
+- **Start with Windows**: adds or removes `ClaudeSwitcher` under
+  `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`. If you move the exe, starting it once updates the entry.
+
+## Good to know
+
+- **Credentials are never touched.** The switcher only checks whether folders exist and creates missing ones. It
+  never opens, lists, copies or changes anything inside them, including `.credentials.json` and other token files.
+- **Separate VS Code data folders are what make VS Code switchable.** VS Code reuses a running window that has the
+  same `--user-data-dir`, and that window keeps the environment it started with. With a data folder per profile,
+  each profile gets its own VS Code instance with its own `CLAUDE_CONFIG_DIR`.
+- **Browser profiles**: find a profile's folder name at `chrome://version` or `edge://version` under *Profile Path*
+  (the last part, for example `Profile 1`). A name that doesn't exist yet makes the browser create a new profile.
+  Firefox isn't supported.
+- **Claude Desktop** allows one window per data folder. To run Private and Work side by side, give at least one of
+  them a `claudeDesktopUserDataDir`. If Claude Desktop is installed from the Microsoft Store, point
+  `claudeDesktopExe` at an exe that accepts command-line arguments, or leave that profile's desktop option unused.
+- **Your own files**: state such as the last-used profile lives in `%APPDATA%\ClaudeSwitcher\state.json`, separate
+  from `profiles.json`, so the app never rewrites your profiles file.
+- **Unsigned exe**: Windows SmartScreen may warn the first time you run a build you didn't make yourself.
+
+## Files
+
+| File | Purpose |
+|---|---|
+| `Program.cs` | Entry point; allows one running instance. |
+| `TrayApplicationContext.cs` | Tray icon, menu, "Start with Windows", icon drawing. |
+| `Launcher.cs` | Starts the terminal, VS Code, browser and Claude Desktop; sets up profile folders. |
+| `Config.cs` | Reads and validates `profiles.json`; keeps `state.json`. |
