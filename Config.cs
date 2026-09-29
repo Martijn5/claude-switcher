@@ -36,6 +36,9 @@ internal sealed class Profile
     /// <summary>Optional folder terminals start in. Defaults to Documents; the home folder is refused (see Launcher).</summary>
     public string? StartFolder { get; set; }
 
+    /// <summary>Virtual desktop (1 = leftmost) this profile opens on when Multiple desktops is on.</summary>
+    public int? Desktop { get; set; }
+
     /// <summary>
     /// Optional variables for everything this profile starts (terminal, VS Code, Claude Desktop).
     /// A value sets the variable; null removes one inherited from Windows, such as a work ANTHROPIC_API_KEY.
@@ -115,6 +118,8 @@ internal static class ConfigStore
                 throw new ConfigException($"profiles.json: profile #{i + 1} has no \"name\".");
             if (!seen.Add(profile.Name))
                 throw new ConfigException($"profiles.json: the profile name \"{profile.Name}\" is used twice.");
+            if (profile.Desktop is < 1 or > 20)
+                throw new ConfigException($"profiles.json: \"desktop\" for \"{profile.Name}\" must be a number from 1 to 20 (1 is the leftmost desktop).");
             if (profile.EnvironmentVariables is { } environment)
             {
                 profile.EnvironmentVariables = new(environment, StringComparer.OrdinalIgnoreCase);
@@ -152,6 +157,7 @@ internal static class ConfigStore
                 VscodeExtensionsDir = @"%LOCALAPPDATA%\ClaudeSwitcher\Private\vscode-extensions",
                 BrowserExe = @"%ProgramFiles%\Google\Chrome\Application\chrome.exe",
                 BrowserProfileDirectory = "Default",
+                Desktop = 2,
                 // A personal subscription: don't let a work API key set on this PC take over.
                 EnvironmentVariables = new() { ["ANTHROPIC_API_KEY"] = null },
             },
@@ -164,6 +170,7 @@ internal static class ConfigStore
                 VscodeExtensionsDir = @"%LOCALAPPDATA%\ClaudeSwitcher\Work\vscode-extensions",
                 BrowserExe = @"%ProgramFiles%\Google\Chrome\Application\chrome.exe",
                 BrowserProfileDirectory = "Profile 1",
+                Desktop = 1,
                 ClaudeDesktopUserDataDir = @"%LOCALAPPDATA%\ClaudeSwitcher\Work\claude-desktop",
             },
         },
@@ -174,6 +181,9 @@ internal static class ConfigStore
 internal sealed class AppState
 {
     public string? LastProfile { get; set; }
+
+    /// <summary>Multiple desktops mode: open each profile on its own virtual desktop.</summary>
+    public bool MultipleDesktops { get; set; }
     public Dictionary<string, string> LastFolders { get; set; } = new(StringComparer.OrdinalIgnoreCase);
 
     public static AppState Load()

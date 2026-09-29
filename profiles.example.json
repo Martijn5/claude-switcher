@@ -18,6 +18,8 @@
       "vscodeExtensionsDir": "%LOCALAPPDATA%\\ClaudeSwitcher\\Private\\vscode-extensions",
       "browserExe": "%ProgramFiles%\\Google\\Chrome\\Application\\chrome.exe",
       "browserProfileDirectory": "Default",
+      // With Multiple desktops ticked in the menu, everything of this profile opens on desktop 2 (1 = leftmost).
+      "desktop": 2,
       // Variables for everything this profile opens. null removes one that Windows has set, so a work
       // ANTHROPIC_API_KEY can't take over from the Pro/Max login of this profile.
       "environment": { "ANTHROPIC_API_KEY": null }
@@ -31,6 +33,7 @@
       "vscodeExtensionsDir": "%LOCALAPPDATA%\\ClaudeSwitcher\\Work\\vscode-extensions",
       "browserExe": "%ProgramFiles(x86)%\\Microsoft\\Edge\\Application\\msedge.exe",
       "browserProfileDirectory": "Profile 1",
+      "desktop": 1,
       "claudeDesktopUserDataDir": "%LOCALAPPDATA%\\ClaudeSwitcher\\Work\\claude-desktop"
     }
   ]

@@ -78,6 +78,7 @@ internal sealed class TrayApplicationContext : ApplicationContext
 
         _menu.Items.Add(new ToolStripSeparator());
         _menu.Items.Add("Edit profiles...", null, (_, _) => EditProfiles());
+        _menu.Items.Add(new ToolStripMenuItem("Multiple desktops", null, (_, _) => ToggleMultipleDesktops()) { Checked = _state.MultipleDesktops });
         _menu.Items.Add(new ToolStripMenuItem("Start with Windows", null, (_, _) => ToggleStartup()) { Checked = StartupRegistration.IsEnabled() });
         _menu.Items.Add(new ToolStripSeparator());
         _menu.Items.Add("About Claude Switcher", null, (_, _) => ShowAbout());
@@ -90,18 +91,19 @@ internal sealed class TrayApplicationContext : ApplicationContext
         Image swatch = IconFactory.CreateSwatch(profile.Color, 16);
         _menuImages.Add(swatch);
 
-        var item = new ToolStripMenuItem(profile.Name, swatch)
+        string label = _state.MultipleDesktops && profile.Desktop is int desktop ? $"{profile.Name} (desktop {desktop})" : profile.Name;
+        var item = new ToolStripMenuItem(label, swatch)
         {
             Checked = string.Equals(profile.Name, _state.LastProfile, StringComparison.OrdinalIgnoreCase),
         };
         item.DropDownItems.Add("Open terminal", null, (_, _) =>
-            RunExclusive(AppKind.Terminal, profile, config, () => Launcher.OpenTerminal(profile)));
+            RunExclusive(AppKind.Terminal, profile, config, () => OnProfileDesktop(profile, () => Launcher.OpenTerminal(profile))));
         item.DropDownItems.Add("Open VS Code", null, (_, _) =>
-            RunExclusive(AppKind.VsCode, profile, config, () => Launcher.OpenVsCode(profile, config, folder: null)));
+            RunExclusive(AppKind.VsCode, profile, config, () => OnProfileDesktop(profile, () => Launcher.OpenVsCode(profile, config, folder: null))));
         item.DropDownItems.Add("Open VS Code in folder...", null, (_, _) => OpenVsCodeInFolder(profile, config));
-        item.DropDownItems.Add("Open claude.ai", null, (_, _) => Run(profile, () => Launcher.OpenClaudeAi(profile)));
+        item.DropDownItems.Add("Open claude.ai", null, (_, _) => Run(profile, () => OnProfileDesktop(profile, () => Launcher.OpenClaudeAi(profile))));
         item.DropDownItems.Add("Open Claude Desktop", null, (_, _) =>
-            RunExclusive(AppKind.ClaudeDesktop, profile, config, () => Launcher.OpenClaudeDesktop(profile, config)));
+            RunExclusive(AppKind.ClaudeDesktop, profile, config, () => OnProfileDesktop(profile, () => Launcher.OpenClaudeDesktop(profile, config))));
         item.DropDownItems.Add(new ToolStripSeparator());
         item.DropDownItems.Add("Set up profile", null, (_, _) => Run(profile, () =>
             MessageBox.Show(Launcher.SetUpProfile(profile), AppName, MessageBoxButtons.OK, MessageBoxIcon.Information)));
@@ -122,9 +124,33 @@ internal sealed class TrayApplicationContext : ApplicationContext
             if (dialog.ShowDialog() != DialogResult.OK)
                 throw new OperationCanceledException();
 
-            Launcher.OpenVsCode(profile, config, dialog.SelectedPath);
+            string folder = dialog.SelectedPath;
+            OnProfileDesktop(profile, () => Launcher.OpenVsCode(profile, config, folder));
             _state.LastFolders[profile.Name] = dialog.SelectedPath;
         });
+
+    /// <summary>In Multiple desktops mode, switches to the profile's desktop first so <paramref name="launch"/> opens there.</summary>
+    private void OnProfileDesktop(Profile profile, Action launch)
+    {
+        if (_state.MultipleDesktops && profile.Desktop is int desktop)
+        {
+            using (new WaitCursor())
+                VirtualDesktops.SwitchTo(desktop, profile.Name);
+        }
+        launch();
+    }
+
+    private void ToggleMultipleDesktops()
+    {
+        _state.MultipleDesktops = !_state.MultipleDesktops;
+        _state.Save();
+        if (_state.MultipleDesktops && _config.Profiles.Count > 0 && _config.Profiles.All(p => p.Desktop is null))
+        {
+            ShowInfo("Multiple desktops is on, but no profile has a desktop number yet, so everything still opens on the " +
+                     "current desktop.\n\nChoose Edit profiles... and add \"desktop\": 1 or \"desktop\": 2 to each profile " +
+                     "(1 is the leftmost desktop in Task View).");
+        }
+    }
 
     /// <summary>Like <see cref="Run"/>, but first makes sure no other profile has this tool open.</summary>
     private void RunExclusive(AppKind kind, Profile profile, SwitcherConfig config, Action action) =>
@@ -334,6 +360,9 @@ internal sealed class TrayApplicationContext : ApplicationContext
         // NotifyIcon only opens its menu on right-click; reuse its own (non-public) method for left-click.
         typeof(NotifyIcon).GetMethod("ShowContextMenu", BindingFlags.Instance | BindingFlags.NonPublic)?.Invoke(_tray, null);
     }
+
+    private static void ShowInfo(string message) =>
+        MessageBox.Show(message, AppName, MessageBoxButtons.OK, MessageBoxIcon.Information);
 
     private static void ShowWarning(string message) =>
         MessageBox.Show(message, AppName, MessageBoxButtons.OK, MessageBoxIcon.Warning);
