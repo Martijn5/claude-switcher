@@ -5,6 +5,9 @@
   // "vscodeCommand": "%LOCALAPPDATA%\\Programs\\Microsoft VS Code\\bin\\code.cmd",
   // Optional. Defaults to %LOCALAPPDATA%\AnthropicClaude\claude.exe.
   // "claudeDesktopExe": "%LOCALAPPDATA%\\AnthropicClaude\\claude.exe",
+  // Optional. For the Microsoft Store edition of Claude Desktop (runs from C:\Program Files\WindowsApps).
+  // Find it with: Get-StartApps | Where-Object Name -like '*Claude*'   (the AppID column)
+  // "claudeDesktopAppId": "Claude_pzs8sxrjxfjjc!Claude",
 
   "profiles": [
     {
@@ -14,7 +17,10 @@
       "vscodeUserDataDir": "%LOCALAPPDATA%\\ClaudeSwitcher\\Private\\vscode-data",
       "vscodeExtensionsDir": "%LOCALAPPDATA%\\ClaudeSwitcher\\Private\\vscode-extensions",
       "browserExe": "%ProgramFiles%\\Google\\Chrome\\Application\\chrome.exe",
-      "browserProfileDirectory": "Default"
+      "browserProfileDirectory": "Default",
+      // Variables for everything this profile opens. null removes one that Windows has set, so a work
+      // ANTHROPIC_API_KEY can't take over from the Pro/Max login of this profile.
+      "environment": { "ANTHROPIC_API_KEY": null }
       // No claudeDesktopUserDataDir: Claude Desktop uses its normal data folder for this profile.
     },
     {

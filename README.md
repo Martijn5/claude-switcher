@@ -37,7 +37,31 @@ Add `--self-contained true` to the publish command if you don't want to install 
 5. Optionally tick **Start with Windows**.
 
 Left- or right-click the icon to open the menu. The icon takes the color of the profile you used last, and that
-profile has a check mark in the menu.
+profile has a check mark in the menu. Hover over the icon to see the version, or choose **About Claude Switcher**
+for the version, the commit it was built from, and where the exe and `profiles.json` are.
+
+## One profile at a time
+
+Terminal, VS Code and Claude Desktop only ever run with one profile at a time. If you open, say, VS Code for
+Work while a Private VS Code window is still open, the switcher asks you to close the Private one first and
+waits (**Try again** / **Cancel**).
+
+For Claude Desktop the popup also offers **Quit … and open …**. The switcher first closes the other Claude Desktop
+the way its close button would. If it's still running after 5 seconds, usually because it went to the tray, the
+switcher asks before force-quitting it. Force quit stops a reply it's still writing or a task it's running, and
+loses a message you haven't sent. Chats you've already sent stay in your account. VS Code and terminals are never
+closed for you.
+
+How it tells which profile is running, per tool:
+
+- **VS Code**: the `--user-data-dir` on the running `Code.exe`. A VS Code you started yourself, without the
+  switcher, doesn't count.
+- **Terminal**: shells the switcher opened (they carry the profile's `CLAUDE_CONFIG_DIR`). Other terminals don't count.
+- **Claude Desktop**: the `--user-data-dir` on the running Claude Desktop. One started without it belongs to the
+  profile(s) that have no `claudeDesktopUserDataDir`.
+
+The check only reads process names, paths and command lines; it never looks inside profile folders.
+claude.ai in the browser isn't checked, because each browser profile is already fully separate.
 
 ## Profile fields
 
@@ -51,9 +75,12 @@ profile has a check mark in the menu.
 | `browserExe` | for claude.ai | Full path to a Chromium-based browser. |
 | `browserProfileDirectory` | for claude.ai | Browser profile folder name, such as `Default` or `Profile 1`. |
 | `claudeDesktopUserDataDir` | no | Passed to Claude Desktop as `--user-data-dir`. Leave it out to use Claude Desktop's normal data. |
+| `startFolder` | no | Folder terminals open in, and VS Code's working folder when you don't pick one. Defaults to Documents. |
+| `environment` | no | Variables for everything the profile opens. A value sets one; `null` removes one inherited from Windows. |
 
-Top-level options, both optional: `vscodeCommand` (path to `code.cmd` or `Code.exe`) and `claudeDesktopExe`
-(defaults to `%LOCALAPPDATA%\AnthropicClaude\claude.exe`).
+Top-level options, all optional: `vscodeCommand` (path to `code.cmd` or `Code.exe`), `claudeDesktopExe`
+(defaults to `%LOCALAPPDATA%\AnthropicClaude\claude.exe`) and `claudeDesktopAppId` for the Microsoft Store edition of
+Claude Desktop (see below).
 
 Paths can use environment variables (`%USERPROFILE%`) and a leading `~`. Profile folders must exist before
 the terminal or VS Code will open, so a typo can't silently create a new, empty profile. Use **Set up profile**.
@@ -75,6 +102,18 @@ the terminal or VS Code will open, so a typo can't silently create a new, empty 
 
 ## Good to know
 
+- **Not your home folder.** Claude Code started in `%USERPROFILE%` also loads `%USERPROFILE%\.claude\settings.json` as
+  that folder's project settings. That file usually belongs to your normal (often work) Claude setup, for example an
+  `apiKeyHelper` and a company `ANTHROPIC_BASE_URL`, so it would override the profile's own login. Terminals therefore
+  start in Documents (or `startFolder`), and the switcher refuses to open VS Code on the home folder itself. In VS Code,
+  open a project folder rather than working in an empty window.
+
+- **API keys set in Windows win over your login.** If `ANTHROPIC_API_KEY` (or `ANTHROPIC_AUTH_TOKEN`) is set
+  for your Windows user or the machine, every program inherits it, and Claude Code then bills that key instead of
+  the Pro/Max account you logged in with (`/status` shows API key usage). Remove it for a profile with
+  `"environment": { "ANTHROPIC_API_KEY": null }`. **Set up profile** tells you when such a variable is present. Values
+  you put in `environment` end up on the terminal's command line, so don't put secrets there.
+
 - **Credentials are never touched.** The switcher only checks whether folders exist and creates missing ones. It
   never opens, lists, copies or changes anything inside them, including `.credentials.json` and other token files.
 - **Separate VS Code data folders are what make VS Code switchable.** VS Code reuses a running window that has the
@@ -83,9 +122,11 @@ the terminal or VS Code will open, so a typo can't silently create a new, empty 
 - **Browser profiles**: find a profile's folder name at `chrome://version` or `edge://version` under *Profile Path*
   (the last part, for example `Profile 1`). A name that doesn't exist yet makes the browser create a new profile.
   Firefox isn't supported.
-- **Claude Desktop** allows one window per data folder. To run Private and Work side by side, give at least one of
-  them a `claudeDesktopUserDataDir`. If Claude Desktop is installed from the Microsoft Store, point
-  `claudeDesktopExe` at an exe that accepts command-line arguments, or leave that profile's desktop option unused.
+- **Claude Desktop** allows one window per data folder, so give at least one profile a `claudeDesktopUserDataDir`.
+- **Claude Desktop from the Microsoft Store** runs from `C:\Program Files\WindowsApps`, which other programs can't
+  start directly. Set `claudeDesktopAppId` to its app ID instead (`Get-StartApps | Where-Object Name -like '*Claude*'`,
+  AppID column). The switcher then asks Windows to start it, passing `--user-data-dir`. Windows starts it, not the
+  switcher, so the profile's `CLAUDE_CONFIG_DIR` and `environment` don't reach it.
 - **Your own files**: state such as the last-used profile lives in `%APPDATA%\ClaudeSwitcher\state.json`, separate
   from `profiles.json`, so the app never rewrites your profiles file.
 - **Unsigned exe**: Windows SmartScreen may warn the first time you run a build you didn't make yourself.
@@ -96,5 +137,8 @@ the terminal or VS Code will open, so a typo can't silently create a new, empty 
 |---|---|
 | `Program.cs` | Entry point; allows one running instance. |
 | `TrayApplicationContext.cs` | Tray icon, menu, "Start with Windows", icon drawing. |
+| `ProfileGuard.cs` | Finds tools already running with another profile. |
+| `AppCloser.cs` | Closes or, after you confirm, force-quits the other profile's Claude Desktop. |
+| `PackagedApp.cs` | Starts the Microsoft Store edition of Claude Desktop by app ID. |
 | `Launcher.cs` | Starts the terminal, VS Code, browser and Claude Desktop; sets up profile folders. |
 | `Config.cs` | Reads and validates `profiles.json`; keeps `state.json`. |
