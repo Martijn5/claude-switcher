@@ -72,8 +72,9 @@ claude.ai in the browser isn't checked, because each browser profile is already 
 | `startFolder` | no | Folder terminals open in, and VS Code's working folder when you don't pick one. Defaults to Documents. |
 | `environment` | no | Variables for everything the profile opens. A value sets one; `null` removes one inherited from Windows. |
 
-Top-level options, both optional: `vscodeCommand` (path to `code.cmd` or `Code.exe`) and `claudeDesktopExe`
-(defaults to `%LOCALAPPDATA%\AnthropicClaude\claude.exe`).
+Top-level options, all optional: `vscodeCommand` (path to `code.cmd` or `Code.exe`), `claudeDesktopExe`
+(defaults to `%LOCALAPPDATA%\AnthropicClaude\claude.exe`) and `claudeDesktopAppId` for the Microsoft Store edition of
+Claude Desktop (see below).
 
 Paths can use environment variables (`%USERPROFILE%`) and a leading `~`. Profile folders must exist before
 the terminal or VS Code will open, so a typo can't silently create a new, empty profile. Use **Set up profile**.
@@ -115,9 +116,11 @@ the terminal or VS Code will open, so a typo can't silently create a new, empty 
 - **Browser profiles**: find a profile's folder name at `chrome://version` or `edge://version` under *Profile Path*
   (the last part, for example `Profile 1`). A name that doesn't exist yet makes the browser create a new profile.
   Firefox isn't supported.
-- **Claude Desktop** allows one window per data folder. To run Private and Work side by side, give at least one of
-  them a `claudeDesktopUserDataDir`. If Claude Desktop is installed from the Microsoft Store, point
-  `claudeDesktopExe` at an exe that accepts command-line arguments, or leave that profile's desktop option unused.
+- **Claude Desktop** allows one window per data folder, so give at least one profile a `claudeDesktopUserDataDir`.
+- **Claude Desktop from the Microsoft Store** runs from `C:\Program Files\WindowsApps`, which other programs can't
+  start directly. Set `claudeDesktopAppId` to its app ID instead (`Get-StartApps | Where-Object Name -like '*Claude*'`,
+  AppID column). The switcher then asks Windows to start it, passing `--user-data-dir`. Windows starts it, not the
+  switcher, so the profile's `CLAUDE_CONFIG_DIR` and `environment` don't reach it.
 - **Your own files**: state such as the last-used profile lives in `%APPDATA%\ClaudeSwitcher\state.json`, separate
   from `profiles.json`, so the app never rewrites your profiles file.
 - **Unsigned exe**: Windows SmartScreen may warn the first time you run a build you didn't make yourself.

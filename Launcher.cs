@@ -111,9 +111,14 @@ internal static class Launcher
 
     public static void OpenClaudeDesktop(Profile profile, SwitcherConfig config)
     {
+        string? appId = config.ClaudeDesktopAppId?.Trim();
         string exe = ResolveClaudeDesktopExe(config);
-        if (!File.Exists(exe))
-            throw new LaunchException($"Claude Desktop was not found at:\n{exe}\n\nInstall it, or set \"claudeDesktopExe\" in profiles.json.");
+        if (string.IsNullOrEmpty(appId) && !File.Exists(exe))
+            throw new LaunchException(
+                $"Claude Desktop was not found at:\n{exe}\n\n" +
+                "Set \"claudeDesktopExe\" in profiles.json. If Claude Desktop came from the Microsoft Store (it runs from " +
+                "C:\\Program Files\\WindowsApps), set \"claudeDesktopAppId\" instead; PowerShell shows it with:\n" +
+                "Get-StartApps | Where-Object Name -like '*Claude*'");
 
         var args = new List<string>();
         if (PathUtil.Expand(profile.ClaudeDesktopUserDataDir) is not null)
@@ -127,6 +132,12 @@ internal static class Launcher
         if (configDir is not null && !Directory.Exists(configDir))
             configDir = null;
 
+        if (!string.IsNullOrEmpty(appId))
+        {
+            // Store edition: started by Windows, so the profile's environment variables can't be passed along.
+            PackagedApp.Activate(appId, args);
+            return;
+        }
         Start(CreateStartInfo(exe, args, configDir, profile), "Claude Desktop");
     }
 

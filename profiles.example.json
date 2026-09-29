@@ -5,6 +5,9 @@
   // "vscodeCommand": "%LOCALAPPDATA%\\Programs\\Microsoft VS Code\\bin\\code.cmd",
   // Optional. Defaults to %LOCALAPPDATA%\AnthropicClaude\claude.exe.
   // "claudeDesktopExe": "%LOCALAPPDATA%\\AnthropicClaude\\claude.exe",
+  // Optional. For the Microsoft Store edition of Claude Desktop (runs from C:\Program Files\WindowsApps).
+  // Find it with: Get-StartApps | Where-Object Name -like '*Claude*'   (the AppID column)
+  // "claudeDesktopAppId": "Claude_pzs8sxrjxfjjc!Claude",
 
   "profiles": [
     {

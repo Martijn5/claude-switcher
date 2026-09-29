@@ -95,13 +95,24 @@ internal static partial class ProfileGuard
 
     private static List<string?> RunningClaudeDesktopDataDirs(SwitcherConfig config)
     {
-        // Claude Desktop and the Claude Code CLI are both claude.exe; only count the one under Desktop's install folder.
-        string? installDir = Path.GetDirectoryName(Launcher.ResolveClaudeDesktopExe(config));
-        if (string.IsNullOrEmpty(installDir))
-            return new();
+        // Claude Desktop and the Claude Code CLI are both claude.exe; only count the one in Desktop's install folder
+        // (or, for the Microsoft Store edition, its package folder).
+        string? appId = config.ClaudeDesktopAppId?.Trim();
+        Func<string?, bool> isDesktop;
+        if (!string.IsNullOrEmpty(appId))
+        {
+            isDesktop = imagePath => PackagedApp.IsInPackage(imagePath, appId);
+        }
+        else
+        {
+            string? installDir = Path.GetDirectoryName(Launcher.ResolveClaudeDesktopExe(config));
+            if (string.IsNullOrEmpty(installDir))
+                return new();
+            isDesktop = imagePath => IsUnder(imagePath, installDir);
+        }
 
         var dirs = new List<string?>();
-        foreach (string[] args in CommandLinesOf("claude", imagePath => IsUnder(imagePath, installDir)))
+        foreach (string[] args in CommandLinesOf("claude", isDesktop))
         {
             if (!IsChromiumChild(args))
                 dirs.Add(GetOption(args, "--user-data-dir"));

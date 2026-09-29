@@ -14,6 +14,12 @@ internal sealed class SwitcherConfig
 
     /// <summary>Optional: path to Claude Desktop's claude.exe. Defaults to %LOCALAPPDATA%\AnthropicClaude\claude.exe.</summary>
     public string? ClaudeDesktopExe { get; set; }
+
+    /// <summary>
+    /// Optional: app ID of the Microsoft Store edition of Claude Desktop, e.g. "Claude_pzs8sxrjxfjjc!Claude".
+    /// When set, it is used instead of <see cref="ClaudeDesktopExe"/>.
+    /// </summary>
+    public string? ClaudeDesktopAppId { get; set; }
 }
 
 internal sealed class Profile
