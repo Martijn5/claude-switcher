@@ -69,6 +69,7 @@ claude.ai in the browser isn't checked, because each browser profile is already 
 | `browserExe` | for claude.ai | Full path to a Chromium-based browser. |
 | `browserProfileDirectory` | for claude.ai | Browser profile folder name, such as `Default` or `Profile 1`. |
 | `claudeDesktopUserDataDir` | no | Passed to Claude Desktop as `--user-data-dir`. Leave it out to use Claude Desktop's normal data. |
+| `environment` | no | Variables for everything the profile opens. A value sets one; `null` removes one inherited from Windows. |
 
 Top-level options, both optional: `vscodeCommand` (path to `code.cmd` or `Code.exe`) and `claudeDesktopExe`
 (defaults to `%LOCALAPPDATA%\AnthropicClaude\claude.exe`).
@@ -92,6 +93,12 @@ the terminal or VS Code will open, so a typo can't silently create a new, empty 
   `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`. If you move the exe, starting it once updates the entry.
 
 ## Good to know
+
+- **API keys set in Windows win over your login.** If `ANTHROPIC_API_KEY` (or `ANTHROPIC_AUTH_TOKEN`) is set
+  for your Windows user or the machine, every program inherits it, and Claude Code then bills that key instead of
+  the Pro/Max account you logged in with (`/status` shows API key usage). Remove it for a profile with
+  `"environment": { "ANTHROPIC_API_KEY": null }`. **Set up profile** tells you when such a variable is present. Values
+  you put in `environment` end up on the terminal's command line, so don't put secrets there.
 
 - **Credentials are never touched.** The switcher only checks whether folders exist and creates missing ones. It
   never opens, lists, copies or changes anything inside them, including `.credentials.json` and other token files.

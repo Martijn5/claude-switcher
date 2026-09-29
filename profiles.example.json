@@ -14,7 +14,10 @@
       "vscodeUserDataDir": "%LOCALAPPDATA%\\ClaudeSwitcher\\Private\\vscode-data",
       "vscodeExtensionsDir": "%LOCALAPPDATA%\\ClaudeSwitcher\\Private\\vscode-extensions",
       "browserExe": "%ProgramFiles%\\Google\\Chrome\\Application\\chrome.exe",
-      "browserProfileDirectory": "Default"
+      "browserProfileDirectory": "Default",
+      // Variables for everything this profile opens. null removes one that Windows has set, so a work
+      // ANTHROPIC_API_KEY can't take over from the Pro/Max login of this profile.
+      "environment": { "ANTHROPIC_API_KEY": null }
       // No claudeDesktopUserDataDir: Claude Desktop uses its normal data folder for this profile.
     },
     {

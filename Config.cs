@@ -27,6 +27,13 @@ internal sealed class Profile
     public string? BrowserProfileDirectory { get; set; }
     public string? ClaudeDesktopUserDataDir { get; set; }
 
+    /// <summary>
+    /// Optional variables for everything this profile starts (terminal, VS Code, Claude Desktop).
+    /// A value sets the variable; null removes one inherited from Windows, such as a work ANTHROPIC_API_KEY.
+    /// </summary>
+    [JsonPropertyName("environment")]
+    public Dictionary<string, string?>? EnvironmentVariables { get; set; }
+
     [JsonIgnore]
     public Color Color { get; private set; }
 
@@ -99,6 +106,17 @@ internal static class ConfigStore
                 throw new ConfigException($"profiles.json: profile #{i + 1} has no \"name\".");
             if (!seen.Add(profile.Name))
                 throw new ConfigException($"profiles.json: the profile name \"{profile.Name}\" is used twice.");
+            if (profile.EnvironmentVariables is { } environment)
+            {
+                profile.EnvironmentVariables = new(environment, StringComparer.OrdinalIgnoreCase);
+                foreach (string name in environment.Keys)
+                {
+                    if (name.Trim().Length == 0 || name.Contains('=') || name.Contains('\0'))
+                        throw new ConfigException($"profiles.json: \"{name}\" in the environment of \"{profile.Name}\" is not a valid variable name.");
+                    if (name.Equals("CLAUDE_CONFIG_DIR", StringComparison.OrdinalIgnoreCase))
+                        throw new ConfigException($"profiles.json: set CLAUDE_CONFIG_DIR for \"{profile.Name}\" with \"claudeConfigDir\", not in \"environment\".");
+                }
+            }
             try
             {
                 profile.ResolveColor();
@@ -125,6 +143,8 @@ internal static class ConfigStore
                 VscodeExtensionsDir = @"%LOCALAPPDATA%\ClaudeSwitcher\Private\vscode-extensions",
                 BrowserExe = @"%ProgramFiles%\Google\Chrome\Application\chrome.exe",
                 BrowserProfileDirectory = "Default",
+                // A personal subscription: don't let a work API key set on this PC take over.
+                EnvironmentVariables = new() { ["ANTHROPIC_API_KEY"] = null },
             },
             new Profile
             {

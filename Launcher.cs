@@ -24,7 +24,7 @@ internal static class Launcher
         string shell = PathUtil.FindOnPath("pwsh.exe") is not null ? "pwsh.exe" : "powershell.exe";
         // Windows Terminal treats ';' as a command separator, so keep it out of the title.
         string title = $"Claude - {profile.Name}".Replace(';', ',');
-        string[] shellArgs = ["-NoLogo", "-NoExit", "-EncodedCommand", EncodePowerShell(BuildShellInit(profile.Name, configDir, title))];
+        string[] shellArgs = ["-NoLogo", "-NoExit", "-EncodedCommand", EncodePowerShell(BuildShellInit(profile.Name, configDir, title, profile.EnvironmentVariables))];
 
         string? windowsTerminal = FindWindowsTerminal();
         if (windowsTerminal is not null)
@@ -39,7 +39,7 @@ internal static class Launcher
             ];
             try
             {
-                Process.Start(CreateStartInfo(windowsTerminal, wtArgs, configDir))?.Dispose();
+                Process.Start(CreateStartInfo(windowsTerminal, wtArgs, configDir, profile))?.Dispose();
                 return;
             }
             catch (Win32Exception)
@@ -48,7 +48,7 @@ internal static class Launcher
             }
         }
 
-        Start(CreateStartInfo(shell, shellArgs, configDir), "PowerShell");
+        Start(CreateStartInfo(shell, shellArgs, configDir, profile), "PowerShell");
     }
 
     public static void OpenVsCode(Profile profile, SwitcherConfig config, string? folder)
@@ -86,6 +86,7 @@ internal static class Launcher
         psi.UseShellExecute = false;
         psi.WorkingDirectory = folder ?? PathUtil.Home;
         psi.Environment[ClaudeConfigDirVariable] = configDir;
+        ApplyEnvironment(psi, profile);
         Start(psi, "VS Code");
     }
 
@@ -98,7 +99,7 @@ internal static class Launcher
         if (profileDirectory.Length == 0)
             throw new LaunchException($"\"browserProfileDirectory\" is not set for profile \"{profile.Name}\" in profiles.json.");
 
-        Start(CreateStartInfo(browser, [$"--profile-directory={profileDirectory}", ClaudeUrl], claudeConfigDir: null), "the browser");
+        Start(CreateStartInfo(browser, [$"--profile-directory={profileDirectory}", ClaudeUrl], claudeConfigDir: null, profile: null), "the browser");
     }
 
     public static void OpenClaudeDesktop(Profile profile, SwitcherConfig config)
@@ -119,7 +120,7 @@ internal static class Launcher
         if (configDir is not null && !Directory.Exists(configDir))
             configDir = null;
 
-        Start(CreateStartInfo(exe, args, configDir), "Claude Desktop");
+        Start(CreateStartInfo(exe, args, configDir, profile), "Claude Desktop");
     }
 
     internal static string ResolveClaudeDesktopExe(SwitcherConfig config) =>
@@ -173,10 +174,18 @@ internal static class Launcher
         report.AppendLine(browser is not null && File.Exists(browser)
             ? $"browserExe: found (the browser creates \"{profile.BrowserProfileDirectory}\" itself on first use)"
             : $"browserExe: not found ({browser ?? "not set"})");
+        var inherited = InheritedAuthVariables(profile, Environment.GetEnvironmentVariables().Keys.Cast<string>());
+        if (inherited.Count > 0)
+        {
+            report.AppendLine();
+            report.AppendLine($"Heads-up: {string.Join(", ", inherited)} {(inherited.Count == 1 ? "is" : "are")} set on this PC and is passed on to \"{profile.Name}\".");
+            report.AppendLine("Claude Code then uses it instead of the account you log in with. To stop that for this profile, add to it in profiles.json:");
+            report.AppendLine($"    \"environment\": {{ \"{inherited[0]}\": null }}");
+        }
         return report.ToString().TrimEnd();
     }
 
-    private static ProcessStartInfo CreateStartInfo(string fileName, IEnumerable<string> args, string? claudeConfigDir)
+    private static ProcessStartInfo CreateStartInfo(string fileName, IEnumerable<string> args, string? claudeConfigDir, Profile? profile)
     {
         var psi = new ProcessStartInfo(fileName)
         {
@@ -187,8 +196,44 @@ internal static class Launcher
             psi.ArgumentList.Add(arg);
         if (claudeConfigDir is not null)
             psi.Environment[ClaudeConfigDirVariable] = claudeConfigDir;
+        if (profile is not null)
+            ApplyEnvironment(psi, profile);
         return psi;
     }
+
+    /// <summary>Applies the profile's "environment" overrides: a value sets the variable, null removes it.</summary>
+    private static void ApplyEnvironment(ProcessStartInfo psi, Profile profile)
+    {
+        foreach (var (name, value) in profile.EnvironmentVariables ?? new())
+        {
+            if (value is null)
+                psi.Environment.Remove(name);
+            else
+                psi.Environment[name] = value;
+        }
+    }
+
+    /// <summary>
+    /// Variables inherited from this PC that change which account or backend Claude Code uses, and that the
+    /// profile doesn't override. Only names are read, never values.
+    /// </summary>
+    internal static List<string> InheritedAuthVariables(Profile profile, IEnumerable<string> presentNames)
+    {
+        var overridden = profile.EnvironmentVariables ?? new();
+        return presentNames
+            .Where(IsAuthVariable)
+            .Where(name => !overridden.ContainsKey(name))
+            .OrderBy(name => name, StringComparer.OrdinalIgnoreCase)
+            .ToList();
+    }
+
+    private static bool IsAuthVariable(string name) =>
+        name.Equals("ANTHROPIC_API_KEY", StringComparison.OrdinalIgnoreCase)
+        || name.Equals("ANTHROPIC_AUTH_TOKEN", StringComparison.OrdinalIgnoreCase)
+        || name.Equals("ANTHROPIC_BASE_URL", StringComparison.OrdinalIgnoreCase)
+        || name.Equals("CLAUDE_CODE_OAUTH_TOKEN", StringComparison.OrdinalIgnoreCase)
+        || name.Equals("CLAUDE_CODE_USE_BEDROCK", StringComparison.OrdinalIgnoreCase)
+        || name.Equals("CLAUDE_CODE_USE_VERTEX", StringComparison.OrdinalIgnoreCase);
 
     private static void Start(ProcessStartInfo psi, string what)
     {
@@ -271,9 +316,11 @@ internal static class Launcher
     /// The variable is also set inside the shell itself: Windows Terminal may host the new window in an
     /// already-running process, and then the environment we pass to wt.exe is not guaranteed to reach it.
     /// </summary>
-    internal static string BuildShellInit(string profileName, string configDir, string title) =>
+    internal static string BuildShellInit(string profileName, string configDir, string title, IReadOnlyDictionary<string, string?>? environment = null) =>
         $"""
         $env:{ClaudeConfigDirVariable} = {PsQuote(configDir)}
+        {string.Join("\n", (environment ?? new Dictionary<string, string?>()).Select(kv =>
+            $"[Environment]::SetEnvironmentVariable({PsQuote(kv.Key)}, {(kv.Value is null ? "$null" : PsQuote(kv.Value))}, 'Process')"))}
         $Host.UI.RawUI.WindowTitle = {PsQuote(title)}
         Write-Host ('Claude profile: ' + {PsQuote(profileName)}) -ForegroundColor Cyan
         Write-Host ('{ClaudeConfigDirVariable} = ' + $env:{ClaudeConfigDirVariable}) -ForegroundColor DarkGray
