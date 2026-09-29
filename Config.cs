@@ -27,6 +27,9 @@ internal sealed class Profile
     public string? BrowserProfileDirectory { get; set; }
     public string? ClaudeDesktopUserDataDir { get; set; }
 
+    /// <summary>Optional folder terminals start in. Defaults to Documents; the home folder is refused (see Launcher).</summary>
+    public string? StartFolder { get; set; }
+
     /// <summary>
     /// Optional variables for everything this profile starts (terminal, VS Code, Claude Desktop).
     /// A value sets the variable; null removes one inherited from Windows, such as a work ANTHROPIC_API_KEY.

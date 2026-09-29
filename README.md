@@ -69,6 +69,7 @@ claude.ai in the browser isn't checked, because each browser profile is already 
 | `browserExe` | for claude.ai | Full path to a Chromium-based browser. |
 | `browserProfileDirectory` | for claude.ai | Browser profile folder name, such as `Default` or `Profile 1`. |
 | `claudeDesktopUserDataDir` | no | Passed to Claude Desktop as `--user-data-dir`. Leave it out to use Claude Desktop's normal data. |
+| `startFolder` | no | Folder terminals open in, and VS Code's working folder when you don't pick one. Defaults to Documents. |
 | `environment` | no | Variables for everything the profile opens. A value sets one; `null` removes one inherited from Windows. |
 
 Top-level options, both optional: `vscodeCommand` (path to `code.cmd` or `Code.exe`) and `claudeDesktopExe`
@@ -93,6 +94,12 @@ the terminal or VS Code will open, so a typo can't silently create a new, empty 
   `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`. If you move the exe, starting it once updates the entry.
 
 ## Good to know
+
+- **Not your home folder.** Claude Code started in `%USERPROFILE%` also loads `%USERPROFILE%\.claude\settings.json` as
+  that folder's project settings. That file usually belongs to your normal (often work) Claude setup, for example an
+  `apiKeyHelper` and a company `ANTHROPIC_BASE_URL`, so it would override the profile's own login. Terminals therefore
+  start in Documents (or `startFolder`), and the switcher refuses to open VS Code on the home folder itself. In VS Code,
+  open a project folder rather than working in an empty window.
 
 - **API keys set in Windows win over your login.** If `ANTHROPIC_API_KEY` (or `ANTHROPIC_AUTH_TOKEN`) is set
   for your Windows user or the machine, every program inherits it, and Claude Code then bills that key instead of

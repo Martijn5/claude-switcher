@@ -21,6 +21,7 @@ internal static class Launcher
     public static void OpenTerminal(Profile profile)
     {
         string configDir = RequireExistingDir(profile, profile.ClaudeConfigDir, "claudeConfigDir");
+        string startFolder = ResolveStartFolder(profile, configDir);
         string shell = PathUtil.FindOnPath("pwsh.exe") is not null ? "pwsh.exe" : "powershell.exe";
         // Windows Terminal treats ';' as a command separator, so keep it out of the title.
         string title = $"Claude - {profile.Name}".Replace(';', ',');
@@ -34,12 +35,14 @@ internal static class Launcher
                 "-w", "new", "new-tab",
                 "--title", title, "--suppressApplicationTitle",
                 "--tabColor", profile.HexColor,
-                "-d", PathUtil.Home,
+                "-d", startFolder,
                 shell, .. shellArgs,
             ];
             try
             {
-                Process.Start(CreateStartInfo(windowsTerminal, wtArgs, configDir, profile))?.Dispose();
+                var wtStart = CreateStartInfo(windowsTerminal, wtArgs, configDir, profile);
+                wtStart.WorkingDirectory = startFolder;
+                Process.Start(wtStart)?.Dispose();
                 return;
             }
             catch (Win32Exception)
@@ -48,7 +51,9 @@ internal static class Launcher
             }
         }
 
-        Start(CreateStartInfo(shell, shellArgs, configDir, profile), "PowerShell");
+        var shellStart = CreateStartInfo(shell, shellArgs, configDir, profile);
+        shellStart.WorkingDirectory = startFolder;
+        Start(shellStart, "PowerShell");
     }
 
     public static void OpenVsCode(Profile profile, SwitcherConfig config, string? folder)
@@ -57,6 +62,8 @@ internal static class Launcher
         string userDataDir = RequireExistingDir(profile, profile.VscodeUserDataDir, "vscodeUserDataDir");
         string extensionsDir = RequireExistingDir(profile, profile.VscodeExtensionsDir, "vscodeExtensionsDir");
         string code = FindVsCode(config);
+        if (folder is not null)
+            RejectFolderWithOtherSettings(profile, folder, configDir);
 
         var args = new List<string> { "--user-data-dir", userDataDir, "--extensions-dir", extensionsDir };
         if (folder is not null)
@@ -84,7 +91,7 @@ internal static class Launcher
         }
 
         psi.UseShellExecute = false;
-        psi.WorkingDirectory = folder ?? PathUtil.Home;
+        psi.WorkingDirectory = folder ?? ResolveStartFolder(profile, configDir);
         psi.Environment[ClaudeConfigDirVariable] = configDir;
         ApplyEnvironment(psi, profile);
         Start(psi, "VS Code");
@@ -137,6 +144,7 @@ internal static class Launcher
             ("vscodeUserDataDir", profile.VscodeUserDataDir, false),
             ("vscodeExtensionsDir", profile.VscodeExtensionsDir, false),
             ("claudeDesktopUserDataDir", profile.ClaudeDesktopUserDataDir, true),
+            ("startFolder", profile.StartFolder, true),
         ];
 
         foreach (var (field, value, optional) in folders)
@@ -183,6 +191,44 @@ internal static class Launcher
             report.AppendLine($"    \"environment\": {{ \"{inherited[0]}\": null }}");
         }
         return report.ToString().TrimEnd();
+    }
+
+    /// <summary>
+    /// Where terminals start: "startFolder" if set, else Documents. Never the home folder by default, because
+    /// Claude Code started there also loads %USERPROFILE%\.claude\settings.json as project settings, which is
+    /// where another (often work) install keeps its login settings.
+    /// </summary>
+    internal static string ResolveStartFolder(Profile profile, string configDir)
+    {
+        if (PathUtil.Expand(profile.StartFolder) is null)
+        {
+            string documents = Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments);
+            return Directory.Exists(documents) ? documents : configDir;
+        }
+        string folder = RequireExistingDir(profile, profile.StartFolder, "startFolder");
+        RejectFolderWithOtherSettings(profile, folder, configDir);
+        return folder;
+    }
+
+    /// <summary>Refuses the home folder when its .claude\settings.json belongs to a different config dir.</summary>
+    private static void RejectFolderWithOtherSettings(Profile profile, string folder, string configDir)
+    {
+        if (LoadsOtherSettings(folder, configDir, PathUtil.Home, File.Exists))
+        {
+            string settings = Path.Combine(PathUtil.Home, ".claude", "settings.json");
+            throw new LaunchException(
+                $"Claude Code started in {folder} also loads {settings}, the settings of another Claude setup " +
+                $"(such as a work login). That would mix them into \"{profile.Name}\".\n\nPick a subfolder instead, " +
+                "or set \"startFolder\" for this profile in profiles.json.");
+        }
+    }
+
+    internal static bool LoadsOtherSettings(string folder, string configDir, string home, Func<string, bool> fileExists)
+    {
+        string homeClaude = Path.Combine(home, ".claude");
+        return ProfileGuard.SameDir(ProfileGuard.Normalize(folder), ProfileGuard.Normalize(home))
+            && fileExists(Path.Combine(homeClaude, "settings.json"))
+            && !ProfileGuard.SameDir(ProfileGuard.Normalize(configDir), ProfileGuard.Normalize(homeClaude));
     }
 
     private static ProcessStartInfo CreateStartInfo(string fileName, IEnumerable<string> args, string? claudeConfigDir, Profile? profile)
