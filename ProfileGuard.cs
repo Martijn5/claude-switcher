@@ -29,7 +29,7 @@ internal static partial class ProfileGuard
         {
             AppKind.VsCode => RunningVsCodeDataDirs(),
             AppKind.Terminal => RunningTerminalConfigDirs(),
-            AppKind.ClaudeDesktop => RunningClaudeDesktopDataDirs(config),
+            AppKind.ClaudeDesktop => RunningClaudeDesktops(config).Select(d => d.DataDir).ToList(),
             _ => throw new ArgumentOutOfRangeException(nameof(kind)),
         };
         return MatchOtherProfiles(kind, target, config, running);
@@ -69,7 +69,7 @@ internal static partial class ProfileGuard
     private static List<string?> RunningVsCodeDataDirs()
     {
         var dirs = new List<string?>();
-        foreach (string[] args in CommandLinesOf("Code"))
+        foreach (var (_, args) in CommandLinesOf("Code"))
         {
             // VS Code started without --user-data-dir isn't one of our profiles.
             if (!IsChromiumChild(args) && GetOption(args, "--user-data-dir") is string dir)
@@ -84,7 +84,7 @@ internal static partial class ProfileGuard
         var dirs = new List<string?>();
         foreach (string shell in new[] { "pwsh", "powershell" })
         {
-            foreach (string[] args in CommandLinesOf(shell))
+            foreach (var (_, args) in CommandLinesOf(shell))
             {
                 if (ConfigDirFromShellArgs(args) is string dir)
                     dirs.Add(dir);
@@ -93,7 +93,15 @@ internal static partial class ProfileGuard
         return dirs;
     }
 
-    private static List<string?> RunningClaudeDesktopDataDirs(SwitcherConfig config)
+    /// <summary>Main process IDs of Claude Desktop instances that belong to profiles other than <paramref name="target"/>.</summary>
+    public static List<int> OtherProfileClaudeDesktopProcesses(Profile target, SwitcherConfig config) =>
+        RunningClaudeDesktops(config)
+            .Where(d => MatchOtherProfiles(AppKind.ClaudeDesktop, target, config, [d.DataDir]).Count > 0)
+            .Select(d => d.Pid)
+            .ToList();
+
+    /// <summary>Main Claude Desktop processes and their data folder (null = Claude Desktop's default).</summary>
+    private static List<(int Pid, string? DataDir)> RunningClaudeDesktops(SwitcherConfig config)
     {
         // Claude Desktop and the Claude Code CLI are both claude.exe; only count the one in Desktop's install folder
         // (or, for the Microsoft Store edition, its package folder).
@@ -111,13 +119,13 @@ internal static partial class ProfileGuard
             isDesktop = imagePath => IsUnder(imagePath, installDir);
         }
 
-        var dirs = new List<string?>();
-        foreach (string[] args in CommandLinesOf("claude", isDesktop))
+        var instances = new List<(int Pid, string? DataDir)>();
+        foreach (var (pid, args) in CommandLinesOf("claude", isDesktop))
         {
             if (!IsChromiumChild(args))
-                dirs.Add(GetOption(args, "--user-data-dir"));
+                instances.Add((pid, GetOption(args, "--user-data-dir")));
         }
-        return dirs;
+        return instances;
     }
 
     internal static string? ConfigDirFromShellArgs(string[] args)
@@ -186,7 +194,7 @@ internal static partial class ProfileGuard
     private const int ProcessQueryLimitedInformation = 0x1000;
     private const int ProcessCommandLineInformation = 60;
 
-    private static IEnumerable<string[]> CommandLinesOf(string processName, Func<string?, bool>? imagePathFilter = null)
+    private static IEnumerable<(int Pid, string[] Args)> CommandLinesOf(string processName, Func<string?, bool>? imagePathFilter = null)
     {
         Process[] processes;
         try
@@ -200,10 +208,11 @@ internal static partial class ProfileGuard
 
         foreach (Process process in processes)
         {
+            int pid = process.Id;
             string[]? args = null;
             try
             {
-                using SafeProcessHandle handle = OpenProcess(ProcessQueryLimitedInformation, false, process.Id);
+                using SafeProcessHandle handle = OpenProcess(ProcessQueryLimitedInformation, false, pid);
                 if (!handle.IsInvalid && (imagePathFilter is null || imagePathFilter(GetImagePath(handle))))
                 {
                     string? commandLine = GetCommandLine(handle);
@@ -221,7 +230,7 @@ internal static partial class ProfileGuard
             }
 
             if (args is not null)
-                yield return args;
+                yield return (pid, args);
         }
     }
 

@@ -44,7 +44,13 @@ for the version, the commit it was built from, and where the exe and `profiles.j
 
 Terminal, VS Code and Claude Desktop only ever run with one profile at a time. If you open, say, VS Code for
 Work while a Private VS Code window is still open, the switcher asks you to close the Private one first and
-waits (**Try again** / **Cancel**). It never closes anything for you, so unsaved work is safe.
+waits (**Try again** / **Cancel**).
+
+For Claude Desktop the popup also offers **Quit … and open …**. The switcher first closes the other Claude Desktop
+the way its close button would. If it's still running after 5 seconds, usually because it went to the tray, the
+switcher asks before force-quitting it. Force quit stops a reply it's still writing or a task it's running, and
+loses a message you haven't sent. Chats you've already sent stay in your account. VS Code and terminals are never
+closed for you.
 
 How it tells which profile is running, per tool:
 
@@ -132,5 +138,7 @@ the terminal or VS Code will open, so a typo can't silently create a new, empty 
 | `Program.cs` | Entry point; allows one running instance. |
 | `TrayApplicationContext.cs` | Tray icon, menu, "Start with Windows", icon drawing. |
 | `ProfileGuard.cs` | Finds tools already running with another profile. |
+| `AppCloser.cs` | Closes or, after you confirm, force-quits the other profile's Claude Desktop. |
+| `PackagedApp.cs` | Starts the Microsoft Store edition of Claude Desktop by app ID. |
 | `Launcher.cs` | Starts the terminal, VS Code, browser and Claude Desktop; sets up profile folders. |
 | `Config.cs` | Reads and validates `profiles.json`; keeps `state.json`. |

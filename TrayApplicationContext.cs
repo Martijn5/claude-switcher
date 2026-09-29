@@ -158,18 +158,82 @@ internal sealed class TrayApplicationContext : ApplicationContext
                     $"Claude Desktop is still running with the {names} profile. Quit it completely (from its tray icon or the File menu), then choose Try again.",
             };
             var tryAgain = new TaskDialogButton("Try again");
+            var quitAndSwitch = new TaskDialogButton($"Quit {names} and open {profile.Name}");
             var page = new TaskDialogPage
             {
                 Caption = AppName,
                 Icon = TaskDialogIcon.Warning,
                 Heading = $"Close {names} first",
                 Text = $"{text}\n\nThis keeps {profile.Name} and {names} from mixing.",
-                Buttons = { tryAgain, TaskDialogButton.Cancel },
                 DefaultButton = tryAgain,
             };
-            if (TaskDialog.ShowDialog(page) != tryAgain)
+            if (kind == AppKind.ClaudeDesktop)
+                page.Buttons.Add(quitAndSwitch);
+            page.Buttons.Add(tryAgain);
+            page.Buttons.Add(TaskDialogButton.Cancel);
+
+            TaskDialogButton choice = TaskDialog.ShowDialog(page);
+            if (choice == quitAndSwitch)
+            {
+                if (!QuitClaudeDesktop(profile, config, names))
+                    return false;
+            }
+            else if (choice != tryAgain)
+            {
                 return false;
+            }
+            // Loop: check again, and launch once nothing of another profile is left.
         }
+    }
+
+    /// <summary>
+    /// Closes the other profile's Claude Desktop like clicking its X, then force-quits it only if the user agrees.
+    /// Returns false if the user cancels.
+    /// </summary>
+    private static bool QuitClaudeDesktop(Profile profile, SwitcherConfig config, string names)
+    {
+        List<int> processes = ProfileGuard.OtherProfileClaudeDesktopProcesses(profile, config);
+        if (processes.Count == 0)
+            return true;
+
+        using (new WaitCursor())
+        {
+            AppCloser.RequestClose(processes);
+            if (AppCloser.WaitForExit(processes, TimeSpan.FromSeconds(5)))
+                return true;
+        }
+
+        // Claude Desktop usually keeps running in the tray when its window is closed.
+        var forceQuit = new TaskDialogButton("Force quit");
+        var page = new TaskDialogPage
+        {
+            Caption = AppName,
+            Icon = TaskDialogIcon.Warning,
+            Heading = $"{names} Claude Desktop is still running",
+            Text = "It probably went to the tray instead of quitting. Force quit ends it right away: a reply it is " +
+                   "still writing or a task it is running stops, and a message you haven't sent is lost. " +
+                   "Chats that are already sent are kept in your account.",
+            Buttons = { forceQuit, TaskDialogButton.Cancel },
+            DefaultButton = TaskDialogButton.Cancel,
+        };
+        if (TaskDialog.ShowDialog(page) != forceQuit)
+            return false;
+
+        using (new WaitCursor())
+        {
+            AppCloser.ForceQuit(processes);
+            AppCloser.WaitForExit(processes, TimeSpan.FromSeconds(5));
+        }
+        return true;
+    }
+
+    private sealed class WaitCursor : IDisposable
+    {
+        private readonly Cursor _previous = Cursor.Current ?? Cursors.Default;
+
+        public WaitCursor() => Cursor.Current = Cursors.WaitCursor;
+
+        public void Dispose() => Cursor.Current = _previous;
     }
 
     private static string JoinNames(IReadOnlyList<string> names) =>
