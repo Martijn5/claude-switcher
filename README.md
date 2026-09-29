@@ -36,8 +36,8 @@ Add `--self-contained true` to the publish command if you don't want to install 
    the profile's browser, and sign in to Claude Desktop if that profile uses its own data folder.
 5. Optionally tick **Start with Windows**.
 
-Left- or right-click the icon to open the menu. The icon takes the color of the profile you used last, and that
-profile has a check mark in the menu. Hover over the icon to see the version, or choose **About Claude Switcher**
+Left- or right-click the icon to open the menu. The icon takes the color of the profile you used last (in Multiple
+desktops mode: the profile of the desktop you're on), and that profile has a check mark in the menu. Hover over the icon to see the version, or choose **About Claude Switcher**
 for the version, the commit it was built from, and where the exe and `profiles.json` are.
 
 ## One profile at a time
@@ -72,6 +72,10 @@ desktop, and everything a profile opens (terminal, VS Code, claude.ai, Claude De
 switcher first switches to it the way Ctrl+Win+arrow does, then opens the program. Untick it to go back to single
 desktop mode, where everything opens on the desktop you're on. A profile without `desktop` always opens on the current
 desktop.
+
+In this mode the tray icon takes the color of the profile whose desktop is showing, and turns grey on a desktop that
+has no profile. Terminals of profiles on different desktops can also run at the same time, since each shell has its
+own `CLAUDE_CONFIG_DIR`. VS Code and Claude Desktop stay one profile at a time.
 
 - If the desktop doesn't exist yet (say you have one desktop and a profile wants desktop 2), nothing opens and the
   switcher tells you. Add a desktop with Ctrl+Win+D.

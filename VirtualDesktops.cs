@@ -47,6 +47,15 @@ internal static class VirtualDesktops
         Thread.Sleep(250);
     }
 
+    /// <summary>Number (1 = leftmost) of the desktop that's showing, or null when it can't be read.</summary>
+    public static int? CurrentNumber()
+    {
+        List<Guid> desktops = ReadDesktopIds();
+        if (desktops.Count <= 1)
+            return 1;
+        return CurrentIndex(desktops) + 1;
+    }
+
     /// <summary>Desktop IDs in Task View order. Empty when Windows hasn't stored them (only one desktop so far).</summary>
     private static List<Guid> ReadDesktopIds()
     {
