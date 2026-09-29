@@ -42,7 +42,8 @@ for the version, the commit it was built from, and where the exe and `profiles.j
 
 ## One profile at a time
 
-Terminal, VS Code and Claude Desktop only ever run with one profile at a time. If you open, say, VS Code for
+Terminal, VS Code and Claude Desktop only ever run with one profile at a time (in Multiple desktops mode: one per
+desktop, see below). If you open, say, VS Code for
 Work while a Private VS Code window is still open, the switcher asks you to close the Private one first and
 waits (**Try again** / **Cancel**).
 
@@ -74,8 +75,10 @@ desktop mode, where everything opens on the desktop you're on. A profile without
 desktop.
 
 In this mode the tray icon takes the color of the profile whose desktop is showing, and turns grey on a desktop that
-has no profile. Terminals of profiles on different desktops can also run at the same time, since each shell has its
-own `CLAUDE_CONFIG_DIR`. VS Code and Claude Desktop stay one profile at a time.
+has no profile. Profiles on different desktops can also have the same tool open at the same time (a Work and a
+Private terminal, VS Code or Claude Desktop), since each keeps its own config and data folders. The one-profile-at-a-time
+check only applies to profiles that share a desktop or have none. Two Claude Desktops can only run side by side when
+at least one profile has its own `claudeDesktopUserDataDir`.
 
 - If the desktop doesn't exist yet (say you have one desktop and a profile wants desktop 2), nothing opens and the
   switcher tells you. Add a desktop with Ctrl+Win+D.

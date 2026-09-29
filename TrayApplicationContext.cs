@@ -202,18 +202,18 @@ internal sealed class TrayApplicationContext : ApplicationContext
     private void RunExclusive(AppKind kind, Profile profile, SwitcherConfig config, Action action) =>
         Run(profile, () =>
         {
-            if (!OtherProfilesClosed(kind, profile, config, counts: other => Conflicts(kind, profile, other)))
+            if (!OtherProfilesClosed(kind, profile, config, counts: other => Conflicts(profile, other)))
                 throw new OperationCanceledException();
             action();
         });
 
     /// <summary>
-    /// In Multiple desktops mode, terminals of profiles on different desktops can run side by side: each shell has
-    /// its own CLAUDE_CONFIG_DIR, so nothing is shared. VS Code and Claude Desktop stay one profile at a time.
+    /// In Multiple desktops mode, profiles on different desktops can run the same tool side by side: each terminal,
+    /// VS Code and Claude Desktop of a profile has its own config and data folders, so nothing is shared.
+    /// Profiles on the same desktop (or without one) stay one at a time.
     /// </summary>
-    private bool Conflicts(AppKind kind, Profile target, Profile other) =>
-        !(kind == AppKind.Terminal && _state.MultipleDesktops
-          && target.Desktop is int desktop && other.Desktop is int otherDesktop && desktop != otherDesktop);
+    private bool Conflicts(Profile target, Profile other) =>
+        !(_state.MultipleDesktops && target.Desktop is int desktop && other.Desktop is int otherDesktop && desktop != otherDesktop);
 
     /// <summary>
     /// While another profile has <paramref name="kind"/> open, asks the user to close it first.
