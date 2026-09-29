@@ -62,12 +62,14 @@ internal static class Launcher
         string userDataDir = RequireExistingDir(profile, profile.VscodeUserDataDir, "vscodeUserDataDir");
         string extensionsDir = RequireExistingDir(profile, profile.VscodeExtensionsDir, "vscodeExtensionsDir");
         string code = FindVsCode(config);
+        // Always open a folder. An empty window runs the Claude Code extension in the home folder, where
+        // %USERPROFILE%\.claude\settings.json (usually another account's setup) loads as project settings.
         if (folder is not null)
             RejectFolderWithOtherSettings(profile, folder, configDir);
+        else
+            folder = ResolveStartFolder(profile, configDir);
 
-        var args = new List<string> { "--user-data-dir", userDataDir, "--extensions-dir", extensionsDir };
-        if (folder is not null)
-            args.Add(folder);
+        var args = new List<string> { "--user-data-dir", userDataDir, "--extensions-dir", extensionsDir, folder };
 
         ProcessStartInfo psi;
         if (IsBatchFile(code))
@@ -91,7 +93,7 @@ internal static class Launcher
         }
 
         psi.UseShellExecute = false;
-        psi.WorkingDirectory = folder ?? ResolveStartFolder(profile, configDir);
+        psi.WorkingDirectory = folder;
         psi.Environment[ClaudeConfigDirVariable] = configDir;
         ApplyEnvironment(psi, profile);
         Start(psi, "VS Code");

@@ -75,7 +75,7 @@ claude.ai in the browser isn't checked, because each browser profile is already 
 | `browserExe` | for claude.ai | Full path to a Chromium-based browser. |
 | `browserProfileDirectory` | for claude.ai | Browser profile folder name, such as `Default` or `Profile 1`. |
 | `claudeDesktopUserDataDir` | no | Passed to Claude Desktop as `--user-data-dir`. Leave it out to use Claude Desktop's normal data. |
-| `startFolder` | no | Folder terminals open in, and VS Code's working folder when you don't pick one. Defaults to Documents. |
+| `startFolder` | no | Folder terminals open in, and the folder **Open VS Code** opens. Defaults to Documents. |
 | `environment` | no | Variables for everything the profile opens. A value sets one; `null` removes one inherited from Windows. |
 
 Top-level options, all optional: `vscodeCommand` (path to `code.cmd` or `Code.exe`), `claudeDesktopExe`
@@ -91,7 +91,8 @@ the terminal or VS Code will open, so a typo can't silently create a new, empty 
   user folder with `CLAUDE_CONFIG_DIR` set for that shell. Uses `pwsh` when installed, otherwise Windows PowerShell.
 - **Open VS Code** / **Open VS Code in folder...**: runs `code.cmd --user-data-dir ... --extensions-dir ... [folder]`
   with `CLAUDE_CONFIG_DIR` set for VS Code, so the Claude Code extension and VS Code's terminals use the profile.
-  The folder picker remembers the last folder per profile.
+  **Open VS Code** opens the profile's `startFolder` (Documents by default), never an empty window. The folder picker
+  remembers the last folder per profile.
 - **Open claude.ai**: starts the browser with `--profile-directory=<browserProfileDirectory> https://claude.ai/`.
 - **Open Claude Desktop**: starts Claude Desktop, with `--user-data-dir=<dir>` when `claudeDesktopUserDataDir` is set.
   `CLAUDE_CONFIG_DIR` is set for it too, when the folder exists.
@@ -105,8 +106,9 @@ the terminal or VS Code will open, so a typo can't silently create a new, empty 
 - **Not your home folder.** Claude Code started in `%USERPROFILE%` also loads `%USERPROFILE%\.claude\settings.json` as
   that folder's project settings. That file usually belongs to your normal (often work) Claude setup, for example an
   `apiKeyHelper` and a company `ANTHROPIC_BASE_URL`, so it would override the profile's own login. Terminals therefore
-  start in Documents (or `startFolder`), and the switcher refuses to open VS Code on the home folder itself. In VS Code,
-  open a project folder rather than working in an empty window.
+  start in Documents (or `startFolder`), **Open VS Code** opens that folder too, and the switcher refuses to open VS Code
+  on the home folder itself. The Claude Code extension in an empty VS Code window also runs in the home folder, so in
+  VS Code always work in a folder, and don't use **File > Open Folder** on your user folder.
 
 - **API keys set in Windows win over your login.** If `ANTHROPIC_API_KEY` (or `ANTHROPIC_AUTH_TOKEN`) is set
   for your Windows user or the machine, every program inherits it, and Claude Code then bills that key instead of
