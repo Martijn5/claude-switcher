@@ -36,7 +36,9 @@ Add `--self-contained true` to the publish command if you don't want to install 
    the profile's browser, and sign in to Claude Desktop if that profile uses its own data folder.
 5. Optionally tick **Start with Windows**.
 
-Left- or right-click the icon to open the menu.
+Left- or right-click the icon to open the menu. The icon takes the color of the profile you used last, and that
+profile has a check mark in the menu. Hover over the icon to see the version, or choose **About Claude Switcher**
+for the version, the commit it was built from, and where the exe and `profiles.json` are.
 
 ## One profile at a time
 
@@ -53,8 +55,7 @@ How it tells which profile is running, per tool:
   profile(s) that have no `claudeDesktopUserDataDir`.
 
 The check only reads process names, paths and command lines; it never looks inside profile folders.
-claude.ai in the browser isn't checked, because each browser profile is already fully separate. The icon takes the color of the profile you used last, and that
-profile has a check mark in the menu.
+claude.ai in the browser isn't checked, because each browser profile is already fully separate.
 
 ## Profile fields
 

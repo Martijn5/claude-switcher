@@ -80,6 +80,7 @@ internal sealed class TrayApplicationContext : ApplicationContext
         _menu.Items.Add("Edit profiles...", null, (_, _) => EditProfiles());
         _menu.Items.Add(new ToolStripMenuItem("Start with Windows", null, (_, _) => ToggleStartup()) { Checked = StartupRegistration.IsEnabled() });
         _menu.Items.Add(new ToolStripSeparator());
+        _menu.Items.Add("About Claude Switcher", null, (_, _) => ShowAbout());
         _menu.Items.Add("Exit", null, (_, _) => ExitThread());
         _menu.ResumeLayout();
     }
@@ -205,7 +206,7 @@ internal sealed class TrayApplicationContext : ApplicationContext
     private void UpdateTrayIcon()
     {
         Profile? last = _config.Profiles.FirstOrDefault(p => string.Equals(p.Name, _state.LastProfile, StringComparison.OrdinalIgnoreCase));
-        _tray.Text = last is null ? AppName : Truncate($"{AppName}: {last.Name}", 127);
+        _tray.Text = Truncate(last is null ? $"{AppName} {AppVersion.Display}" : $"{AppName} {AppVersion.Display}: {last.Name}", 127);
 
         Color color = last?.Color ?? NeutralColor;
         if (_icon is not null && _iconColor == color)
@@ -215,6 +216,24 @@ internal sealed class TrayApplicationContext : ApplicationContext
         _iconColor = color;
         _tray.Icon = _icon;
         old?.Dispose();
+    }
+
+    private static void ShowAbout()
+    {
+        var page = new TaskDialogPage
+        {
+            Caption = $"About {AppName}",
+            Icon = TaskDialogIcon.Information,
+            Heading = $"{AppName} {AppVersion.Display}",
+            Text = $"""
+                Build: {AppVersion.Informational}
+                Running from: {Environment.ProcessPath}
+                Profiles: {AppPaths.ProfilesFile}
+                .NET runtime: {Environment.Version}
+                """,
+            Buttons = { TaskDialogButton.OK },
+        };
+        TaskDialog.ShowDialog(page);
     }
 
     private void EditProfiles()
@@ -266,6 +285,25 @@ internal sealed class TrayApplicationContext : ApplicationContext
         foreach (Image image in _menuImages)
             image.Dispose();
         base.ExitThreadCore();
+    }
+}
+
+/// <summary>The version from the project file (&lt;Version&gt;), plus the git commit when the build had one.</summary>
+internal static class AppVersion
+{
+    /// <summary>For example "1.1.0+9f6c0aa9efa1...": version, then the commit it was built from.</summary>
+    public static readonly string Informational =
+        typeof(AppVersion).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion
+        ?? Application.ProductVersion;
+
+    /// <summary>For example "1.1.0 (9f6c0aa)".</summary>
+    public static string Display
+    {
+        get
+        {
+            string[] parts = Informational.Split('+', 2);
+            return parts.Length == 2 && parts[1].Length >= 7 ? $"{parts[0]} ({parts[1][..7]})" : parts[0];
+        }
     }
 }
 
