@@ -144,6 +144,9 @@ the terminal or VS Code will open, so a typo can't silently create a new, empty 
   `"environment": { "ANTHROPIC_API_KEY": null }`. **Set up profile** tells you when such a variable is present. Values
   you put in `environment` end up on the terminal's command line, so don't put secrets there.
 
+- **Fresh environment.** Everything the switcher opens gets your current Windows user and system variables, read
+  when you click, so something installed after the switcher started (such as Python on `Path`) works without
+  restarting it.
 - **Credentials are never touched.** The switcher only checks whether folders exist and creates missing ones. It
   never opens, lists, copies or changes anything inside them, including `.credentials.json` and other token files.
 - **Separate VS Code data folders are what make VS Code switchable.** VS Code reuses a running window that has the
