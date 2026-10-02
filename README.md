@@ -36,13 +36,14 @@ Add `--self-contained true` to the publish command if you don't want to install 
    the profile's browser, and sign in to Claude Desktop if that profile uses its own data folder.
 5. Optionally tick **Start with Windows**.
 
-Left- or right-click the icon to open the menu. The icon takes the color of the profile you used last, and that
-profile has a check mark in the menu. Hover over the icon to see the version, or choose **About Claude Switcher**
+Left- or right-click the icon to open the menu. The icon takes the color of the profile you used last (in Multiple
+desktops mode: the profile of the desktop you're on), and that profile has a check mark in the menu. Hover over the icon to see the version, or choose **About Claude Switcher**
 for the version, the commit it was built from, and where the exe and `profiles.json` are.
 
 ## One profile at a time
 
-Terminal, VS Code and Claude Desktop only ever run with one profile at a time. If you open, say, VS Code for
+Terminal, VS Code and Claude Desktop only ever run with one profile at a time (in Multiple desktops mode: one per
+desktop, see below). If you open, say, VS Code for
 Work while a Private VS Code window is still open, the switcher asks you to close the Private one first and
 waits (**Try again** / **Cancel**).
 
@@ -63,6 +64,31 @@ How it tells which profile is running, per tool:
 The check only reads process names, paths and command lines; it never looks inside profile folders.
 claude.ai in the browser isn't checked, because each browser profile is already fully separate.
 
+## Multiple desktops
+
+If you keep each account on its own Windows desktop (Ctrl+Win+Left/Right to switch), tick **Multiple desktops** in
+the menu and give each profile a `desktop` number in `profiles.json`, for example `"desktop": 1` for Work and
+`"desktop": 2` for Private. Desktop 1 is the leftmost one in Task View (Win+Tab). The profile menus then show their
+desktop, and everything a profile opens (terminal, VS Code, claude.ai, Claude Desktop) opens on that desktop: the
+switcher first switches to it the way Ctrl+Win+arrow does, then opens the program. Untick it to go back to single
+desktop mode, where everything opens on the desktop you're on. A profile without `desktop` always opens on the current
+desktop.
+
+In this mode the tray icon takes the color of the profile whose desktop is showing, and turns grey on a desktop that
+has no profile. Profiles on different desktops can also have the same tool open at the same time (a Work and a
+Private terminal, VS Code or Claude Desktop), since each keeps its own config and data folders. The one-profile-at-a-time
+check only applies to profiles that share a desktop or have none. Two Claude Desktops can only run side by side when
+at least one profile has its own `claudeDesktopUserDataDir`.
+
+- If the desktop doesn't exist yet (say you have one desktop and a profile wants desktop 2), nothing opens and the
+  switcher tells you. Add a desktop with Ctrl+Win+D.
+- Windows can only be switched, not moved: Windows doesn't let one program move another program's windows between
+  desktops. A window that's already open stays where it is, and a program that reuses its open window, such as
+  Claude Desktop or a VS Code window with the same folder, jumps back to that window's desktop. Move it once with
+  Win+Tab (right-click the window, **Move to**), and from then on it stays there.
+- Switching between desktops quickly while a program is still starting can make it appear on the desktop you
+  switched to.
+
 ## Profile fields
 
 | Field | Required | What it does |
@@ -76,6 +102,7 @@ claude.ai in the browser isn't checked, because each browser profile is already 
 | `browserProfileDirectory` | for claude.ai | Browser profile folder name, such as `Default` or `Profile 1`. |
 | `claudeDesktopUserDataDir` | no | Passed to Claude Desktop as `--user-data-dir`. Leave it out to use Claude Desktop's normal data. |
 | `startFolder` | no | Folder terminals open in, and the folder **Open VS Code** opens. Defaults to Documents. |
+| `desktop` | no | Desktop number (1 = leftmost) this profile opens on when **Multiple desktops** is ticked. |
 | `environment` | no | Variables for everything the profile opens. A value sets one; `null` removes one inherited from Windows. |
 
 Top-level options, all optional: `vscodeCommand` (path to `code.cmd` or `Code.exe`), `claudeDesktopExe`
@@ -98,6 +125,7 @@ the terminal or VS Code will open, so a typo can't silently create a new, empty 
   `CLAUDE_CONFIG_DIR` is set for it too, when the folder exists.
 - **Set up profile**: creates `claudeConfigDir`, `vscodeUserDataDir`, `vscodeExtensionsDir` and
   `claudeDesktopUserDataDir` if they're missing, and checks that `browserExe` exists.
+- **Multiple desktops**: opens each profile on its own Windows desktop (see above). The setting is kept in `state.json`.
 - **Start with Windows**: adds or removes `ClaudeSwitcher` under
   `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`. If you move the exe, starting it once updates the entry.
 
@@ -116,6 +144,9 @@ the terminal or VS Code will open, so a typo can't silently create a new, empty 
   `"environment": { "ANTHROPIC_API_KEY": null }`. **Set up profile** tells you when such a variable is present. Values
   you put in `environment` end up on the terminal's command line, so don't put secrets there.
 
+- **Fresh environment.** Everything the switcher opens gets your current Windows user and system variables, read
+  when you click, so something installed after the switcher started (such as Python on `Path`) works without
+  restarting it.
 - **Credentials are never touched.** The switcher only checks whether folders exist and creates missing ones. It
   never opens, lists, copies or changes anything inside them, including `.credentials.json` and other token files.
 - **Separate VS Code data folders are what make VS Code switchable.** VS Code reuses a running window that has the
@@ -129,7 +160,7 @@ the terminal or VS Code will open, so a typo can't silently create a new, empty 
   start directly. Set `claudeDesktopAppId` to its app ID instead (`Get-StartApps | Where-Object Name -like '*Claude*'`,
   AppID column). The switcher then asks Windows to start it, passing `--user-data-dir`. Windows starts it, not the
   switcher, so the profile's `CLAUDE_CONFIG_DIR` and `environment` don't reach it.
-- **Your own files**: state such as the last-used profile lives in `%APPDATA%\ClaudeSwitcher\state.json`, separate
+- **Your own files**: state such as the last-used profile and the Multiple desktops setting lives in `%APPDATA%\ClaudeSwitcher\state.json`, separate
   from `profiles.json`, so the app never rewrites your profiles file.
 - **Unsigned exe**: Windows SmartScreen may warn the first time you run a build you didn't make yourself.
 
@@ -142,5 +173,6 @@ the terminal or VS Code will open, so a typo can't silently create a new, empty 
 | `ProfileGuard.cs` | Finds tools already running with another profile. |
 | `AppCloser.cs` | Closes or, after you confirm, force-quits the other profile's Claude Desktop. |
 | `PackagedApp.cs` | Starts the Microsoft Store edition of Claude Desktop by app ID. |
+| `VirtualDesktops.cs` | Switches to a profile's Windows desktop in Multiple desktops mode. |
 | `Launcher.cs` | Starts the terminal, VS Code, browser and Claude Desktop; sets up profile folders. |
 | `Config.cs` | Reads and validates `profiles.json`; keeps `state.json`. |

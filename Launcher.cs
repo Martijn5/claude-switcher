@@ -2,6 +2,7 @@ using System.ComponentModel;
 using System.Diagnostics;
 using System.Text;
 using System.Text.RegularExpressions;
+using Microsoft.Win32;
 
 namespace ClaudeSwitcher;
 
@@ -94,6 +95,7 @@ internal static class Launcher
 
         psi.UseShellExecute = false;
         psi.WorkingDirectory = folder;
+        RefreshFromRegistry(psi);
         psi.Environment[ClaudeConfigDirVariable] = configDir;
         ApplyEnvironment(psi, profile);
         Start(psi, "VS Code");
@@ -253,11 +255,66 @@ internal static class Launcher
         };
         foreach (string arg in args)
             psi.ArgumentList.Add(arg);
+        RefreshFromRegistry(psi);
         if (claudeConfigDir is not null)
             psi.Environment[ClaudeConfigDirVariable] = claudeConfigDir;
         if (profile is not null)
             ApplyEnvironment(psi, profile);
         return psi;
+    }
+
+    /// <summary>
+    /// Brings the child's environment up to date with Windows' current user and system variables. The switcher
+    /// usually starts at sign-in, so its own copy misses anything installed since (such as Python on PATH);
+    /// Explorer picks those changes up, which is why programs started from the Start menu do see them.
+    /// </summary>
+    private static void RefreshFromRegistry(ProcessStartInfo psi)
+    {
+        try
+        {
+            using RegistryKey? machine = Registry.LocalMachine.OpenSubKey(@"SYSTEM\CurrentControlSet\Control\Session Manager\Environment");
+            using RegistryKey? user = Registry.CurrentUser.OpenSubKey("Environment");
+            MergeEnvironment(psi.Environment, ReadVariables(machine), ReadVariables(user));
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Security.SecurityException)
+        {
+            // Keep the environment the switcher started with.
+        }
+    }
+
+    private static Dictionary<string, string> ReadVariables(RegistryKey? key)
+    {
+        var variables = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        if (key is null)
+            return variables;
+        foreach (string name in key.GetValueNames())
+        {
+            if (name.Length > 0 && key.GetValue(name) is string value)
+                variables[name] = value; // REG_EXPAND_SZ values come back expanded.
+        }
+        return variables;
+    }
+
+    /// <summary>System variables, then user variables on top; Path is both joined, the way Windows builds it at sign-in.</summary>
+    internal static void MergeEnvironment(IDictionary<string, string?> environment, IReadOnlyDictionary<string, string> machine, IReadOnlyDictionary<string, string> user)
+    {
+        foreach (var (name, value) in machine)
+            environment[name] = value;
+        foreach (var (name, value) in user)
+        {
+            if (!name.Equals("Path", StringComparison.OrdinalIgnoreCase))
+                environment[name] = value;
+        }
+
+        string machinePath = machine.FirstOrDefault(v => v.Key.Equals("Path", StringComparison.OrdinalIgnoreCase)).Value ?? "";
+        string userPath = user.FirstOrDefault(v => v.Key.Equals("Path", StringComparison.OrdinalIgnoreCase)).Value ?? "";
+        if (machinePath.Length > 0 || userPath.Length > 0)
+        {
+            string? existing = environment.Keys.FirstOrDefault(k => k.Equals("Path", StringComparison.OrdinalIgnoreCase));
+            if (existing is not null)
+                environment.Remove(existing);
+            environment["Path"] = string.Join(';', new[] { machinePath.TrimEnd(';'), userPath.TrimEnd(';') }.Where(p => p.Length > 0));
+        }
     }
 
     /// <summary>Applies the profile's "environment" overrides: a value sets the variable, null removes it.</summary>

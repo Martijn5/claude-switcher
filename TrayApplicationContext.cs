@@ -19,6 +19,8 @@ internal sealed class TrayApplicationContext : ApplicationContext
     private string? _configError;
     private Icon? _icon;
     private Color? _iconColor;
+    private readonly System.Windows.Forms.Timer _desktopTimer = new() { Interval = 500 };
+    private int? _desktopNumber;
 
     public TrayApplicationContext()
     {
@@ -39,6 +41,10 @@ internal sealed class TrayApplicationContext : ApplicationContext
         BuildMenu();
         UpdateTrayIcon();
         _tray.Visible = true;
+
+        // In Multiple desktops mode the icon takes the color of the profile on the desktop that's showing.
+        _desktopTimer.Tick += (_, _) => OnDesktopTimer();
+        UpdateDesktopTracking();
 
         if (_configError is not null)
             ShowWarning(_configError);
@@ -78,6 +84,7 @@ internal sealed class TrayApplicationContext : ApplicationContext
 
         _menu.Items.Add(new ToolStripSeparator());
         _menu.Items.Add("Edit profiles...", null, (_, _) => EditProfiles());
+        _menu.Items.Add(new ToolStripMenuItem("Multiple desktops", null, (_, _) => ToggleMultipleDesktops()) { Checked = _state.MultipleDesktops });
         _menu.Items.Add(new ToolStripMenuItem("Start with Windows", null, (_, _) => ToggleStartup()) { Checked = StartupRegistration.IsEnabled() });
         _menu.Items.Add(new ToolStripSeparator());
         _menu.Items.Add("About Claude Switcher", null, (_, _) => ShowAbout());
@@ -90,18 +97,19 @@ internal sealed class TrayApplicationContext : ApplicationContext
         Image swatch = IconFactory.CreateSwatch(profile.Color, 16);
         _menuImages.Add(swatch);
 
-        var item = new ToolStripMenuItem(profile.Name, swatch)
+        string label = _state.MultipleDesktops && profile.Desktop is int desktop ? $"{profile.Name} (desktop {desktop})" : profile.Name;
+        var item = new ToolStripMenuItem(label, swatch)
         {
-            Checked = string.Equals(profile.Name, _state.LastProfile, StringComparison.OrdinalIgnoreCase),
+            Checked = ReferenceEquals(profile, ActiveProfile()),
         };
         item.DropDownItems.Add("Open terminal", null, (_, _) =>
-            RunExclusive(AppKind.Terminal, profile, config, () => Launcher.OpenTerminal(profile)));
+            RunExclusive(AppKind.Terminal, profile, config, () => OnProfileDesktop(profile, () => Launcher.OpenTerminal(profile))));
         item.DropDownItems.Add("Open VS Code", null, (_, _) =>
-            RunExclusive(AppKind.VsCode, profile, config, () => Launcher.OpenVsCode(profile, config, folder: null)));
+            RunExclusive(AppKind.VsCode, profile, config, () => OnProfileDesktop(profile, () => Launcher.OpenVsCode(profile, config, folder: null))));
         item.DropDownItems.Add("Open VS Code in folder...", null, (_, _) => OpenVsCodeInFolder(profile, config));
-        item.DropDownItems.Add("Open claude.ai", null, (_, _) => Run(profile, () => Launcher.OpenClaudeAi(profile)));
+        item.DropDownItems.Add("Open claude.ai", null, (_, _) => Run(profile, () => OnProfileDesktop(profile, () => Launcher.OpenClaudeAi(profile))));
         item.DropDownItems.Add("Open Claude Desktop", null, (_, _) =>
-            RunExclusive(AppKind.ClaudeDesktop, profile, config, () => Launcher.OpenClaudeDesktop(profile, config)));
+            RunExclusive(AppKind.ClaudeDesktop, profile, config, () => OnProfileDesktop(profile, () => Launcher.OpenClaudeDesktop(profile, config))));
         item.DropDownItems.Add(new ToolStripSeparator());
         item.DropDownItems.Add("Set up profile", null, (_, _) => Run(profile, () =>
             MessageBox.Show(Launcher.SetUpProfile(profile), AppName, MessageBoxButtons.OK, MessageBoxIcon.Information)));
@@ -122,28 +130,100 @@ internal sealed class TrayApplicationContext : ApplicationContext
             if (dialog.ShowDialog() != DialogResult.OK)
                 throw new OperationCanceledException();
 
-            Launcher.OpenVsCode(profile, config, dialog.SelectedPath);
+            string folder = dialog.SelectedPath;
+            OnProfileDesktop(profile, () => Launcher.OpenVsCode(profile, config, folder));
             _state.LastFolders[profile.Name] = dialog.SelectedPath;
         });
+
+    /// <summary>In Multiple desktops mode, switches to the profile's desktop first so <paramref name="launch"/> opens there.</summary>
+    private void OnProfileDesktop(Profile profile, Action launch)
+    {
+        if (_state.MultipleDesktops && profile.Desktop is int desktop)
+        {
+            using (new WaitCursor())
+                VirtualDesktops.SwitchTo(desktop, profile.Name);
+        }
+        launch();
+    }
+
+    private void ToggleMultipleDesktops()
+    {
+        _state.MultipleDesktops = !_state.MultipleDesktops;
+        _state.Save();
+        UpdateDesktopTracking();
+        if (_state.MultipleDesktops && _config.Profiles.Count > 0 && _config.Profiles.All(p => p.Desktop is null))
+        {
+            ShowInfo("Multiple desktops is on, but no profile has a desktop number yet, so everything still opens on the " +
+                     "current desktop.\n\nChoose Edit profiles... and add \"desktop\": 1 or \"desktop\": 2 to each profile " +
+                     "(1 is the leftmost desktop in Task View).");
+        }
+    }
+
+    private void UpdateDesktopTracking()
+    {
+        _desktopNumber = _state.MultipleDesktops ? SafeCurrentDesktop() : null;
+        _desktopTimer.Enabled = _state.MultipleDesktops;
+        UpdateTrayIcon();
+    }
+
+    private void OnDesktopTimer()
+    {
+        int? number = SafeCurrentDesktop();
+        if (number == _desktopNumber)
+            return;
+        _desktopNumber = number;
+        UpdateTrayIcon();
+    }
+
+    private static int? SafeCurrentDesktop()
+    {
+        try
+        {
+            return VirtualDesktops.CurrentNumber();
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Security.SecurityException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// The profile the icon and the menu check mark show: in Multiple desktops mode the one on the desktop that's
+    /// showing (none on a desktop without a profile), otherwise the one used last.
+    /// </summary>
+    private Profile? ActiveProfile()
+    {
+        if (_state.MultipleDesktops && _desktopNumber is int number)
+            return _config.Profiles.FirstOrDefault(p => p.Desktop == number);
+        return _config.Profiles.FirstOrDefault(p => string.Equals(p.Name, _state.LastProfile, StringComparison.OrdinalIgnoreCase));
+    }
 
     /// <summary>Like <see cref="Run"/>, but first makes sure no other profile has this tool open.</summary>
     private void RunExclusive(AppKind kind, Profile profile, SwitcherConfig config, Action action) =>
         Run(profile, () =>
         {
-            if (!OtherProfilesClosed(kind, profile, config))
+            if (!OtherProfilesClosed(kind, profile, config, counts: other => Conflicts(profile, other)))
                 throw new OperationCanceledException();
             action();
         });
 
     /// <summary>
+    /// In Multiple desktops mode, profiles on different desktops can run the same tool side by side: each terminal,
+    /// VS Code and Claude Desktop of a profile has its own config and data folders, so nothing is shared.
+    /// Profiles on the same desktop (or without one) stay one at a time.
+    /// </summary>
+    private bool Conflicts(Profile target, Profile other) =>
+        !(_state.MultipleDesktops && target.Desktop is int desktop && other.Desktop is int otherDesktop && desktop != otherDesktop);
+
+    /// <summary>
     /// While another profile has <paramref name="kind"/> open, asks the user to close it first.
     /// Returns false if they cancel. This keeps two profiles from ever running side by side in the same tool.
     /// </summary>
-    private static bool OtherProfilesClosed(AppKind kind, Profile profile, SwitcherConfig config)
+    private static bool OtherProfilesClosed(AppKind kind, Profile profile, SwitcherConfig config, Func<Profile, bool> counts)
     {
         while (true)
         {
-            List<Profile> others = ProfileGuard.FindOtherProfilesRunning(kind, profile, config);
+            List<Profile> others = ProfileGuard.FindOtherProfilesRunning(kind, profile, config).Where(counts).ToList();
             if (others.Count == 0)
                 return true;
 
@@ -269,7 +349,7 @@ internal sealed class TrayApplicationContext : ApplicationContext
 
     private void UpdateTrayIcon()
     {
-        Profile? last = _config.Profiles.FirstOrDefault(p => string.Equals(p.Name, _state.LastProfile, StringComparison.OrdinalIgnoreCase));
+        Profile? last = ActiveProfile();
         _tray.Text = Truncate(last is null ? $"{AppName} {AppVersion.Display}" : $"{AppName} {AppVersion.Display}: {last.Name}", 127);
 
         Color color = last?.Color ?? NeutralColor;
@@ -335,6 +415,9 @@ internal sealed class TrayApplicationContext : ApplicationContext
         typeof(NotifyIcon).GetMethod("ShowContextMenu", BindingFlags.Instance | BindingFlags.NonPublic)?.Invoke(_tray, null);
     }
 
+    private static void ShowInfo(string message) =>
+        MessageBox.Show(message, AppName, MessageBoxButtons.OK, MessageBoxIcon.Information);
+
     private static void ShowWarning(string message) =>
         MessageBox.Show(message, AppName, MessageBoxButtons.OK, MessageBoxIcon.Warning);
 
@@ -343,6 +426,7 @@ internal sealed class TrayApplicationContext : ApplicationContext
     protected override void ExitThreadCore()
     {
         _tray.Visible = false;
+        _desktopTimer.Dispose();
         _tray.Dispose();
         _menu.Dispose();
         _icon?.Dispose();
