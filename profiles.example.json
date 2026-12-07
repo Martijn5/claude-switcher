@@ -34,7 +34,11 @@
       "browserExe": "%ProgramFiles(x86)%\\Microsoft\\Edge\\Application\\msedge.exe",
       "browserProfileDirectory": "Profile 1",
       "desktop": 1,
-      "claudeDesktopUserDataDir": "%LOCALAPPDATA%\\ClaudeSwitcher\\Work\\claude-desktop"
+      "claudeDesktopUserDataDir": "%LOCALAPPDATA%\\ClaudeSwitcher\\Work\\claude-desktop",
+      // Hide menu items this profile can't use, e.g. where claude.ai and Claude Desktop are blocked at work.
+      // Both default to true.
+      "showClaudeAi": false,
+      "showClaudeDesktop": false
     }
   ]
 }

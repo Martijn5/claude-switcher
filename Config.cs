@@ -39,6 +39,12 @@ internal sealed class Profile
     /// <summary>Virtual desktop (1 = leftmost) this profile opens on when Multiple desktops is on.</summary>
     public int? Desktop { get; set; }
 
+    /// <summary>Shows "Open claude.ai" in this profile's menu. False hides it, e.g. where claude.ai is blocked at work.</summary>
+    public bool ShowClaudeAi { get; set; } = true;
+
+    /// <summary>Shows "Open Claude Desktop" in this profile's menu. False hides it, e.g. where Claude Desktop is blocked at work.</summary>
+    public bool ShowClaudeDesktop { get; set; } = true;
+
     /// <summary>
     /// Optional variables for everything this profile starts (terminal, VS Code, Claude Desktop).
     /// A value sets the variable; null removes one inherited from Windows, such as a work ANTHROPIC_API_KEY.

@@ -107,9 +107,11 @@ internal sealed class TrayApplicationContext : ApplicationContext
         item.DropDownItems.Add("Open VS Code", null, (_, _) =>
             RunExclusive(AppKind.VsCode, profile, config, () => OnProfileDesktop(profile, () => Launcher.OpenVsCode(profile, config, folder: null))));
         item.DropDownItems.Add("Open VS Code in folder...", null, (_, _) => OpenVsCodeInFolder(profile, config));
-        item.DropDownItems.Add("Open claude.ai", null, (_, _) => Run(profile, () => OnProfileDesktop(profile, () => Launcher.OpenClaudeAi(profile))));
-        item.DropDownItems.Add("Open Claude Desktop", null, (_, _) =>
-            RunExclusive(AppKind.ClaudeDesktop, profile, config, () => OnProfileDesktop(profile, () => Launcher.OpenClaudeDesktop(profile, config))));
+        if (profile.ShowClaudeAi)
+            item.DropDownItems.Add("Open claude.ai", null, (_, _) => Run(profile, () => OnProfileDesktop(profile, () => Launcher.OpenClaudeAi(profile))));
+        if (profile.ShowClaudeDesktop)
+            item.DropDownItems.Add("Open Claude Desktop", null, (_, _) =>
+                RunExclusive(AppKind.ClaudeDesktop, profile, config, () => OnProfileDesktop(profile, () => Launcher.OpenClaudeDesktop(profile, config))));
         item.DropDownItems.Add(new ToolStripSeparator());
         item.DropDownItems.Add("Set up profile", null, (_, _) => Run(profile, () =>
             MessageBox.Show(Launcher.SetUpProfile(profile), AppName, MessageBoxButtons.OK, MessageBoxIcon.Information)));

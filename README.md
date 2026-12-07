@@ -104,6 +104,8 @@ at least one profile has its own `claudeDesktopUserDataDir`.
 | `startFolder` | no | Folder terminals open in, and the folder **Open VS Code** opens. Defaults to Documents. |
 | `desktop` | no | Desktop number (1 = leftmost) this profile opens on when **Multiple desktops** is ticked. |
 | `environment` | no | Variables for everything the profile opens. A value sets one; `null` removes one inherited from Windows. |
+| `showClaudeAi` | no | `false` hides **Open claude.ai** for this profile, e.g. where claude.ai is blocked at work. Default `true`. |
+| `showClaudeDesktop` | no | `false` hides **Open Claude Desktop** for this profile, e.g. where Claude Desktop is blocked at work. Default `true`. |
 
 Top-level options, all optional: `vscodeCommand` (path to `code.cmd` or `Code.exe`), `claudeDesktopExe`
 (defaults to `%LOCALAPPDATA%\AnthropicClaude\claude.exe`) and `claudeDesktopAppId` for the Microsoft Store edition of
