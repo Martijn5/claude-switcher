@@ -20,6 +20,10 @@ internal sealed class TrayApplicationContext : ApplicationContext
     private Icon? _icon;
     private string? _iconKey;
     private readonly UsageMonitor _usage = new();
+    private readonly System.Windows.Forms.Timer _updateTimer = new() { Interval = 60_000 };
+    private UpdateInfo? _update;
+    private bool _checkingForUpdate;
+    private Font? _boldMenuFont;
     private readonly System.Windows.Forms.Timer _desktopTimer = new() { Interval = 500 };
     private int? _desktopNumber;
 
@@ -52,6 +56,16 @@ internal sealed class TrayApplicationContext : ApplicationContext
         _usage.Changed += UpdateTrayIcon;
         _usage.Start(VisibleProfiles);
 
+        // New stable releases on GitHub: first a minute after startup, then hourly to see if a day has passed.
+        _tray.BalloonTipClicked += (_, _) => ShowUpdateDialog();
+        _updateTimer.Tick += async (_, _) =>
+        {
+            _updateTimer.Interval = 3_600_000;
+            if (_config.Updates.Check && (_state.LastUpdateCheck is not { } last || DateTimeOffset.Now - last > TimeSpan.FromHours(20)))
+                await CheckForUpdatesAsync(manual: false);
+        };
+        _updateTimer.Start();
+
         if (_configError is not null)
             ShowWarning(_configError);
     }
@@ -80,6 +94,14 @@ internal sealed class TrayApplicationContext : ApplicationContext
             image.Dispose();
         _menuImages.Clear();
 
+        if (_update is { } update && update.Version.ToString(3) != _state.SkippedVersion)
+        {
+            var updateItem = new ToolStripMenuItem($"Update to {update.Version.ToString(3)}...", null, (_, _) => ShowUpdateDialog());
+            updateItem.Font = _boldMenuFont ??= new Font(updateItem.Font, FontStyle.Bold);
+            _menu.Items.Add(updateItem);
+            _menu.Items.Add(new ToolStripSeparator());
+        }
+
         if (_configError is not null)
             _menu.Items.Add(new ToolStripMenuItem("profiles.json has an error (click to edit)", null, (_, _) => EditProfiles()) { ForeColor = Color.Firebrick });
         else if (_config.Profiles.Count == 0)
@@ -105,6 +127,7 @@ internal sealed class TrayApplicationContext : ApplicationContext
         _menu.Items.Add(new ToolStripMenuItem("Multiple desktops", null, (_, _) => ToggleMultipleDesktops()) { Checked = _state.MultipleDesktops });
         _menu.Items.Add(new ToolStripMenuItem("Start with Windows", null, (_, _) => ToggleStartup()) { Checked = StartupRegistration.IsEnabled() });
         _menu.Items.Add(new ToolStripSeparator());
+        _menu.Items.Add("Check for updates", null, async (_, _) => await CheckForUpdatesAsync(manual: true));
         _menu.Items.Add("About Claude Switcher", null, (_, _) => ShowAbout());
         _menu.Items.Add("Exit", null, (_, _) => ExitThread());
         _menu.ResumeLayout();
@@ -146,6 +169,100 @@ internal sealed class TrayApplicationContext : ApplicationContext
                      "Choose Edit profiles... and add \"personal\": true to the profiles to hide (a profile named " +
                      "Private or Personal counts as personal without it).");
         }
+    }
+
+    /// <summary>Asks GitHub for a newer stable release. Automatic checks stay quiet unless there is one.</summary>
+    private async Task CheckForUpdatesAsync(bool manual)
+    {
+        if (_checkingForUpdate)
+            return;
+        _checkingForUpdate = true;
+        try
+        {
+            _update = await Updater.CheckAsync(_config.Updates, CancellationToken.None);
+            _state.LastUpdateCheck = DateTimeOffset.Now;
+            _state.Save();
+        }
+        catch (Exception ex) when (ex is UpdateException or HttpRequestException or TaskCanceledException or System.Text.Json.JsonException)
+        {
+            if (manual)
+                ShowWarning(ex is UpdateException ? ex.Message : $"Could not reach GitHub: {ex.Message}");
+            return;
+        }
+        finally
+        {
+            _checkingForUpdate = false;
+        }
+
+        if (_update is not { } update)
+        {
+            if (manual)
+                ShowInfo($"You have the newest version ({Updater.CurrentVersion.ToString(3)}).");
+            return;
+        }
+        string version = update.Version.ToString(3);
+        if (manual)
+        {
+            ShowUpdateDialog();
+        }
+        else if (version != _state.SkippedVersion && version != _state.NotifiedVersion)
+        {
+            _state.NotifiedVersion = version;
+            _state.Save();
+            _tray.ShowBalloonTip(10_000, $"{AppName} {version} is available", "Click here or open the menu to update.", ToolTipIcon.Info);
+        }
+    }
+
+    private async void ShowUpdateDialog()
+    {
+        if (_update is not { } update)
+            return;
+        string version = update.Version.ToString(3);
+        string notes = update.Notes.Trim();
+        if (notes.Length > 1200)
+            notes = notes[..1200].TrimEnd() + "...";
+
+        var install = new TaskDialogButton("Update now");
+        var releasePage = new TaskDialogButton("Release page");
+        var skip = new TaskDialogButton("Skip this version");
+        var later = new TaskDialogButton("Later");
+        var page = new TaskDialogPage
+        {
+            Caption = AppName,
+            Icon = TaskDialogIcon.Information,
+            Heading = $"{AppName} {version} is available",
+            Text = $"You have {Updater.CurrentVersion.ToString(3)}. Updating replaces ClaudeSwitcher.exe and restarts the " +
+                   "switcher; terminals, VS Code and Claude Desktop stay open." + (notes.Length > 0 ? $"\n\n{notes}" : ""),
+            Buttons = { install, releasePage, skip, later },
+            DefaultButton = install,
+        };
+        TaskDialogButton choice = TaskDialog.ShowDialog(page);
+        if (choice == releasePage)
+        {
+            if (update.PageUrl.StartsWith("https://github.com/", StringComparison.OrdinalIgnoreCase))
+                Process.Start(new ProcessStartInfo(update.PageUrl) { UseShellExecute = true })?.Dispose();
+            return;
+        }
+        if (choice == skip)
+        {
+            _state.SkippedVersion = version;
+            _state.Save();
+            return;
+        }
+        if (choice != install)
+            return;
+
+        try
+        {
+            using (new WaitCursor())
+                await Updater.InstallAsync(update, _config.Updates, CancellationToken.None);
+        }
+        catch (Exception ex) when (ex is UpdateException or HttpRequestException or TaskCanceledException or IOException or UnauthorizedAccessException or InvalidDataException)
+        {
+            ShowWarning($"The update didn't work: {ex.Message}");
+            return;
+        }
+        ExitThread();
     }
 
     private void ToggleShowUsage()
@@ -510,6 +627,8 @@ internal sealed class TrayApplicationContext : ApplicationContext
         _tray.Visible = false;
         _desktopTimer.Dispose();
         _usage.Dispose();
+        _updateTimer.Dispose();
+        _boldMenuFont?.Dispose();
         _tray.Dispose();
         _menu.Dispose();
         _icon?.Dispose();
@@ -624,24 +743,39 @@ internal static class IconFactory
     }
 
     /// <summary>
-    /// A rounded square in the profile color with the usage percentage in it. Windows can't show text next to a
-    /// tray icon, so the number goes inside. From 90% the number turns yellow.
+    /// A level gauge with the usage percentage on it: a rounded square in a dark shade of the profile color, filled
+    /// from the bottom up to the percentage in the profile color, with a thin profile-colored edge so it stands out
+    /// on a dark taskbar. From 90% the fill turns red. Windows can't show text next to a tray icon, so the number
+    /// goes inside.
     /// </summary>
     public static Icon CreateUsageIcon(Color color, string text, double percent, int size)
     {
-        using var bitmap = new Bitmap(size, size);
-        using (Graphics g = Graphics.FromImage(bitmap))
+        // Draw 4x larger and scale down, for smooth edges at 16 px.
+        int big = size * 4;
+        using var canvas = new Bitmap(big, big);
+        using (Graphics g = Graphics.FromImage(canvas))
         {
             g.SmoothingMode = SmoothingMode.AntiAlias;
-            g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
+            g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAlias;
             g.Clear(Color.Transparent);
 
-            float radius = size * 0.22f;
-            using (GraphicsPath path = RoundedRect(new RectangleF(0, 0, size - 0.5f, size - 0.5f), radius))
-            using (var fill = new SolidBrush(color))
-                g.FillPath(fill, path);
+            var bounds = new RectangleF(0, 0, big - 1, big - 1);
+            using GraphicsPath shape = RoundedRect(bounds, big * 0.22f);
+            using (var track = new SolidBrush(Shade(color, 0.38)))
+                g.FillPath(track, shape);
 
-            Color textColor = percent >= 90 ? Color.FromArgb(0xFD, 0xE0, 0x47) : Color.White;
+            float level = (float)Math.Clamp(percent, 0, 100) / 100f;
+            if (level > 0)
+            {
+                Color fillColor = percent >= 90 ? Color.FromArgb(0xE5, 0x48, 0x4D) : color;
+                g.SetClip(shape);
+                using (var fill = new SolidBrush(fillColor))
+                    g.FillRectangle(fill, 0, big * (1 - level), big, big * level);
+                g.ResetClip();
+            }
+            using (var edge = new Pen(color, Math.Max(2f, big / 16f)))
+                g.DrawPath(edge, shape);
+
             using var format = new StringFormat(StringFormat.GenericTypographic)
             {
                 Alignment = StringAlignment.Center,
@@ -649,20 +783,38 @@ internal static class IconFactory
                 FormatFlags = StringFormatFlags.NoWrap,
             };
             // Largest bold font whose text fits the icon width.
-            float fontSize = size * 0.8f;
+            float fontSize = big * 0.74f;
             Font font = new("Segoe UI", fontSize, FontStyle.Bold, GraphicsUnit.Pixel);
-            while (fontSize > 5 && g.MeasureString(text, font, PointF.Empty, format).Width > size * 0.98f)
+            while (fontSize > 8 && g.MeasureString(text, font, PointF.Empty, format).Width > big * 0.9f)
             {
                 font.Dispose();
-                fontSize -= 0.5f;
+                fontSize -= 1f;
                 font = new Font("Segoe UI", fontSize, FontStyle.Bold, GraphicsUnit.Pixel);
             }
             using (font)
-            using (var brush = new SolidBrush(textColor))
-                g.DrawString(text, font, brush, new RectangleF(0, 0.5f, size, size), format);
+            {
+                var area = new RectangleF(0, big * 0.02f, big, big);
+                float offset = Math.Max(1f, big / 40f);
+                using (var shadow = new SolidBrush(Color.FromArgb(110, 0, 0, 0)))
+                    g.DrawString(text, font, shadow, new RectangleF(area.X + offset, area.Y + offset, area.Width, area.Height), format);
+                using (var brush = new SolidBrush(Color.White))
+                    g.DrawString(text, font, brush, area, format);
+            }
+        }
+
+        using var bitmap = new Bitmap(size, size);
+        using (Graphics g = Graphics.FromImage(bitmap))
+        {
+            g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+            g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+            g.Clear(Color.Transparent);
+            g.DrawImage(canvas, new Rectangle(0, 0, size, size));
         }
         return ToIcon(bitmap);
     }
+
+    private static Color Shade(Color color, double factor) =>
+        Color.FromArgb((int)(color.R * factor), (int)(color.G * factor), (int)(color.B * factor));
 
     private static GraphicsPath RoundedRect(RectangleF r, float radius)
     {

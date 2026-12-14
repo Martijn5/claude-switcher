@@ -8,6 +8,8 @@
   // Optional. For the Microsoft Store edition of Claude Desktop (runs from C:\Program Files\WindowsApps).
   // Find it with: Get-StartApps | Where-Object Name -like '*Claude*'   (the AppID column)
   // "claudeDesktopAppId": "Claude_pzs8sxrjxfjjc!Claude",
+  // Optional. New versions from GitHub releases; these are the defaults.
+  // "updates": { "check": true, "repository": "Martijn5/claude-switcher" },
 
   "profiles": [
     {

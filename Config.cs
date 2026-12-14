@@ -20,6 +20,22 @@ internal sealed class SwitcherConfig
     /// When set, it is used instead of <see cref="ClaudeDesktopExe"/>.
     /// </summary>
     public string? ClaudeDesktopAppId { get; set; }
+
+    /// <summary>Optional: where and whether to look for new versions.</summary>
+    public UpdateSettings Updates { get; set; } = new();
+}
+
+/// <summary>The "updates" block: new stable releases on GitHub.</summary>
+internal sealed class UpdateSettings
+{
+    /// <summary>Look for a new version at startup and once a day.</summary>
+    public bool Check { get; set; } = true;
+
+    /// <summary>owner/name of the GitHub repository whose releases are used.</summary>
+    public string Repository { get; set; } = "Martijn5/claude-switcher";
+
+    /// <summary>Only for a private repository: a GitHub token that can read it.</summary>
+    public string? Token { get; set; }
 }
 
 internal sealed class Profile
@@ -145,6 +161,12 @@ internal static class ConfigStore
         if (config is null)
             throw new ConfigException("profiles.json is empty.");
         config.Profiles ??= new();
+        config.Updates ??= new();
+        config.Updates.Repository = config.Updates.Repository?.Trim().Trim('/') ?? "";
+        if (!System.Text.RegularExpressions.Regex.IsMatch(config.Updates.Repository, @"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$"))
+            throw new ConfigException("profiles.json: \"repository\" in \"updates\" must look like \"owner/name\".");
+        if (string.IsNullOrWhiteSpace(config.Updates.Token))
+            config.Updates.Token = null;
 
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         for (int i = 0; i < config.Profiles.Count; i++)
@@ -240,6 +262,15 @@ internal sealed class AppState
 
     /// <summary>Shows the usage percentage in the tray icon.</summary>
     public bool ShowUsage { get; set; } = true;
+
+    /// <summary>When GitHub was last asked for a new version.</summary>
+    public DateTimeOffset? LastUpdateCheck { get; set; }
+
+    /// <summary>A version the user chose to skip ("1.6.0"): not offered again, newer ones are.</summary>
+    public string? SkippedVersion { get; set; }
+
+    /// <summary>The newest version the user was notified about, so the balloon shows once per version.</summary>
+    public string? NotifiedVersion { get; set; }
     public Dictionary<string, string> LastFolders { get; set; } = new(StringComparer.OrdinalIgnoreCase);
 
     public static AppState Load()

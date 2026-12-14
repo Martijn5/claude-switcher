@@ -93,7 +93,8 @@ at least one profile has its own `claudeDesktopUserDataDir`.
 
 The tray icon shows how much of the active profile's limit you've used, as a number in the icon (Windows doesn't
 allow text next to a tray icon). Hover over the icon to see the usage of every profile that's showing, and the menu
-lists the details, such as when a limit resets. From 90% the number turns yellow. Untick **Show usage in icon** for
+lists the details, such as when a limit resets. The icon is also a gauge: it fills up from the bottom in the profile
+color as the percentage rises, and from 90% the fill turns red. Untick **Show usage in icon** for
 the plain icon; the tooltip and menu keep the figures.
 
 Where the number comes from depends on how the profile's Claude Code is logged in:
@@ -117,6 +118,29 @@ Where the number comes from depends on how the profile's Claude Code is logged i
 
 `source` is `auto` by default: `subscription` when the profile has a Pro/Max login, otherwise `apiSpend`. Use
 `"source": "off"` to show nothing for a profile.
+
+## Updates
+
+The switcher looks for a new stable release on GitHub a minute after it starts and then once a day. When there is
+one, a notification pops up and the menu shows **Update to x.y.z...** at the top. That opens the release notes with
+**Update now** (downloads the release zip, replaces `ClaudeSwitcher.exe` and restarts the switcher; terminals, VS Code
+and Claude Desktop stay open), **Release page**, **Skip this version** and **Later**. **Check for updates** in the menu
+checks right away. Pre-releases (tags like `v1.7.0-beta1`) are never offered.
+
+The exe must be in a folder you can write to (not Program Files). Optional settings in `profiles.json`:
+
+```jsonc
+"updates": {
+  "check": true,                              // false: no automatic check
+  "repository": "Martijn5/claude-switcher",   // owner/name on GitHub
+  "token": null                               // only for a private repository: a token that can read it
+}
+```
+
+**Making a release** (for whoever maintains the repo): set `<Version>` in `ClaudeSwitcher.csproj`, merge to main, then
+push a tag with the same version: `git tag v1.6.0 && git push origin v1.6.0`. The **Release** GitHub Action builds the
+exe, makes `claude-switcher-1.6.0.zip` and publishes the release. You can also create the tag under **Releases > Draft a
+new release** on GitHub, which starts the same Action and adds the zip to that release. Tick **Set as a pre-release** for a test version.
 
 ## Work only
 
@@ -216,6 +240,7 @@ the terminal or VS Code will open, so a typo can't silently create a new, empty 
 | `AppCloser.cs` | Closes or, after you confirm, force-quits the other profile's Claude Desktop. |
 | `PackagedApp.cs` | Starts the Microsoft Store edition of Claude Desktop by app ID. |
 | `VirtualDesktops.cs` | Switches to a profile's Windows desktop in Multiple desktops mode. |
+| `Updater.cs` | Checks GitHub for a new stable release and installs it. |
 | `Usage.cs` | Reads plan usage (Pro/Max) and estimates API spend for the icon. |
 | `Launcher.cs` | Starts the terminal, VS Code, browser and Claude Desktop; sets up profile folders. |
 | `Config.cs` | Reads and validates `profiles.json`; keeps `state.json`. |

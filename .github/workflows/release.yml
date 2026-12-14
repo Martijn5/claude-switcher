@@ -1,0 +1,61 @@
+# Builds a release when a version tag is pushed, e.g.:
+#   git tag v1.6.0 && git push origin v1.6.0
+# A tag with a dash (v1.6.0-beta1) becomes a pre-release, which the app's update check skips.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "8.0.x"
+
+      - name: Check the tag matches <Version> in the project file
+        shell: pwsh
+        run: |
+          $version = ([xml](Get-Content ClaudeSwitcher.csproj)).Project.PropertyGroup.Version | Where-Object { $_ } | Select-Object -First 1
+          $tag = "${{ github.ref_name }}"
+          if ($tag.TrimStart('v') -ne $version -and -not $tag.TrimStart('v').StartsWith("$version-")) {
+            throw "Tag $tag does not match <Version>$version</Version> in ClaudeSwitcher.csproj"
+          }
+          "VERSION=$version" | Out-File -FilePath $env:GITHUB_ENV -Append
+
+      - name: Build
+        run: dotnet publish -c Release -r win-x64 --self-contained false -p:PublishSingleFile=true -o publish
+
+      - name: Package
+        shell: pwsh
+        run: |
+          $stage = "stage/ClaudeSwitcher"
+          New-Item -ItemType Directory -Force "$stage/source" | Out-Null
+          Copy-Item publish/ClaudeSwitcher.exe, README.md, profiles.example.json $stage
+          Copy-Item *.cs, ClaudeSwitcher.csproj "$stage/source"
+          Compress-Archive -Path stage/ClaudeSwitcher -DestinationPath "claude-switcher-$env:VERSION.zip"
+
+      - name: Create the release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $tag = "${{ github.ref_name }}"
+          $zip = "claude-switcher-$env:VERSION.zip"
+          gh release view $tag *> $null
+          if ($LASTEXITCODE -eq 0) {
+            # Made by hand on GitHub (Draft a new release): just add the zip.
+            gh release upload $tag $zip --clobber
+          } else {
+            $flags = @("--title", "Claude Switcher $($tag.TrimStart('v'))", "--generate-notes", "--verify-tag")
+            if ($tag.Contains('-')) { $flags += "--prerelease" }
+            gh release create $tag $zip @flags
+          }
+          exit $LASTEXITCODE
