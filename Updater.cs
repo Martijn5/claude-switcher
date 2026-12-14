@@ -6,8 +6,58 @@ using System.Text.Json;
 
 namespace ClaudeSwitcher;
 
-/// <summary>A newer stable release on GitHub.</summary>
-internal sealed record UpdateInfo(Version Version, string Tag, string PageUrl, string Notes, string AssetName, string DownloadUrl, string ApiAssetUrl);
+/// <summary>
+/// A version such as 1.6.0 or a test version such as 1.7.0-beta2. A test version comes before the release it leads
+/// up to: 1.7.0-beta1 &lt; 1.7.0-beta2 &lt; 1.7.0.
+/// </summary>
+internal sealed record ReleaseVersion(Version Core, string? Pre) : IComparable<ReleaseVersion>
+{
+    public bool IsTest => Pre is not null;
+
+    /// <summary>"v1.6.0", "1.6", "1.7.0-beta2" (also with a +build suffix); null for anything else.</summary>
+    public static ReleaseVersion? Parse(string? text)
+    {
+        string value = (text ?? "").Trim().TrimStart('v', 'V').Split('+')[0];
+        int dash = value.IndexOf('-');
+        string core = dash < 0 ? value : value[..dash];
+        string? pre = dash < 0 ? null : value[(dash + 1)..];
+        if (!Version.TryParse(core, out Version? version) || pre is { Length: 0 })
+            return null;
+        return new ReleaseVersion(new Version(version.Major, version.Minor, Math.Max(0, version.Build)), pre);
+    }
+
+    public int CompareTo(ReleaseVersion? other)
+    {
+        if (other is null)
+            return 1;
+        int core = Core.CompareTo(other.Core);
+        if (core != 0)
+            return core;
+        if (Pre is null || other.Pre is null)
+            return (Pre is null ? 1 : 0) - (other.Pre is null ? 1 : 0);
+        // Compare "beta10" and "beta2" piece by piece, numbers as numbers.
+        string[] mine = Pieces(Pre), theirs = Pieces(other.Pre);
+        for (int i = 0; i < Math.Min(mine.Length, theirs.Length); i++)
+        {
+            bool aNum = long.TryParse(mine[i], out long a), bNum = long.TryParse(theirs[i], out long b);
+            int c = aNum && bNum ? a.CompareTo(b) : aNum != bNum ? (aNum ? -1 : 1) : string.Compare(mine[i], theirs[i], StringComparison.OrdinalIgnoreCase);
+            if (c != 0)
+                return c;
+        }
+        return mine.Length.CompareTo(theirs.Length);
+    }
+
+    private static string[] Pieces(string pre) =>
+        System.Text.RegularExpressions.Regex.Matches(pre, "[0-9]+|[A-Za-z]+").Select(m => m.Value).ToArray();
+
+    public static bool operator >(ReleaseVersion a, ReleaseVersion b) => a.CompareTo(b) > 0;
+    public static bool operator <(ReleaseVersion a, ReleaseVersion b) => a.CompareTo(b) < 0;
+
+    public override string ToString() => Pre is null ? Core.ToString(3) : $"{Core.ToString(3)}-{Pre}";
+}
+
+/// <summary>A newer release on GitHub.</summary>
+internal sealed record UpdateInfo(ReleaseVersion Version, string Tag, string PageUrl, string Notes, string AssetName, string DownloadUrl, string ApiAssetUrl);
 
 /// <summary>
 /// Looks for a newer stable release (not a draft or pre-release) on GitHub and installs it: downloads the release zip,
@@ -21,31 +71,28 @@ internal static class Updater
 
     // Before Http: static fields are set in this order, and CreateClient uses it.
     /// <summary>The running version, from &lt;Version&gt; in the project file.</summary>
-    public static Version CurrentVersion { get; } = ParseVersion(AppVersion.Informational.Split('+')[0]) ?? new Version(0, 0, 0);
+    public static ReleaseVersion CurrentVersion { get; } = ReleaseVersion.Parse(AppVersion.Informational) ?? new ReleaseVersion(new Version(0, 0, 0), null);
 
     private static readonly HttpClient Http = CreateClient();
 
     private static HttpClient CreateClient()
     {
         var client = new HttpClient { Timeout = TimeSpan.FromSeconds(60) };
-        client.DefaultRequestHeaders.UserAgent.Add(new ProductInfoHeaderValue("ClaudeSwitcher", CurrentVersion.ToString(3)));
+        client.DefaultRequestHeaders.UserAgent.Add(new ProductInfoHeaderValue("ClaudeSwitcher", CurrentVersion.Core.ToString(3)));
         client.DefaultRequestHeaders.Add("X-GitHub-Api-Version", "2022-11-28");
         return client;
     }
 
-    /// <summary>"v1.6.0" or "1.6.0" to 1.6.0; null for anything else, such as "v1.6.0-beta1".</summary>
-    internal static Version? ParseVersion(string? tag)
+    /// <summary>
+    /// The newest release if it is newer than this one, otherwise null. Only stable releases, unless
+    /// <paramref name="includeTests"/>: then pre-releases (test versions) count too.
+    /// </summary>
+    public static async Task<UpdateInfo?> CheckAsync(UpdateSettings settings, bool includeTests, CancellationToken cancel)
     {
-        string text = (tag ?? "").Trim().TrimStart('v', 'V');
-        if (text.Contains('-') || !Version.TryParse(text, out Version? version))
-            return null;
-        return new Version(version.Major, version.Minor, Math.Max(0, version.Build));
-    }
-
-    /// <summary>The newest stable release if it is newer than this one, otherwise null.</summary>
-    public static async Task<UpdateInfo?> CheckAsync(UpdateSettings settings, CancellationToken cancel)
-    {
-        using var request = new HttpRequestMessage(HttpMethod.Get, $"https://api.github.com/repos/{settings.Repository}/releases/latest");
+        string url = includeTests
+            ? $"https://api.github.com/repos/{settings.Repository}/releases?per_page=30"
+            : $"https://api.github.com/repos/{settings.Repository}/releases/latest";
+        using var request = new HttpRequestMessage(HttpMethod.Get, url);
         request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/vnd.github+json"));
         Authorize(request, settings);
         using HttpResponseMessage response = await Http.SendAsync(request, cancel).ConfigureAwait(false);
@@ -59,18 +106,32 @@ internal static class Updater
             throw new UpdateException($"GitHub answered HTTP {(int)response.StatusCode} for github.com/{settings.Repository}.");
 
         string json = await response.Content.ReadAsStringAsync(cancel).ConfigureAwait(false);
-        UpdateInfo? latest = ParseRelease(json);
+        UpdateInfo? latest = Newest(json, includeTests);
         return latest is not null && latest.Version > CurrentVersion ? latest : null;
     }
 
-    internal static UpdateInfo? ParseRelease(string json)
+    /// <summary>The newest usable release in a GitHub answer: one release, or a list of them.</summary>
+    internal static UpdateInfo? Newest(string json, bool includeTests)
     {
         using JsonDocument doc = JsonDocument.Parse(json);
-        JsonElement root = doc.RootElement;
-        if (Bool(root, "draft") || Bool(root, "prerelease"))
+        IEnumerable<JsonElement> releases = doc.RootElement.ValueKind == JsonValueKind.Array
+            ? doc.RootElement.EnumerateArray().ToList()
+            : new[] { doc.RootElement };
+        return releases
+            .Select(release => ParseRelease(release, includeTests))
+            .OfType<UpdateInfo>()
+            .OrderByDescending(update => update.Version)
+            .FirstOrDefault();
+    }
+
+    private static UpdateInfo? ParseRelease(JsonElement root, bool includeTests)
+    {
+        if (Bool(root, "draft") || (Bool(root, "prerelease") && !includeTests))
             return null;
         string? tag = Str(root, "tag_name");
-        Version? version = ParseVersion(tag);
+        ReleaseVersion? version = ReleaseVersion.Parse(tag);
+        if (version is { IsTest: true } && !includeTests)
+            return null;
         if (version is null || !root.TryGetProperty("assets", out JsonElement assets) || assets.ValueKind != JsonValueKind.Array)
             return null;
         foreach (JsonElement asset in assets.EnumerateArray())

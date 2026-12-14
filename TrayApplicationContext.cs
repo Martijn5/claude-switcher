@@ -94,9 +94,9 @@ internal sealed class TrayApplicationContext : ApplicationContext
             image.Dispose();
         _menuImages.Clear();
 
-        if (_update is { } update && update.Version.ToString(3) != _state.SkippedVersion)
+        if (_update is { } update && update.Version.ToString() != _state.SkippedVersion)
         {
-            var updateItem = new ToolStripMenuItem($"Update to {update.Version.ToString(3)}...", null, (_, _) => ShowUpdateDialog());
+            var updateItem = new ToolStripMenuItem($"Update to {update.Version.ToString()}...", null, (_, _) => ShowUpdateDialog());
             updateItem.Font = _boldMenuFont ??= new Font(updateItem.Font, FontStyle.Bold);
             _menu.Items.Add(updateItem);
             _menu.Items.Add(new ToolStripSeparator());
@@ -128,6 +128,10 @@ internal sealed class TrayApplicationContext : ApplicationContext
         _menu.Items.Add(new ToolStripMenuItem("Start with Windows", null, (_, _) => ToggleStartup()) { Checked = StartupRegistration.IsEnabled() });
         _menu.Items.Add(new ToolStripSeparator());
         _menu.Items.Add("Check for updates", null, async (_, _) => await CheckForUpdatesAsync(manual: true));
+        var channel = new ToolStripMenuItem("Update channel");
+        channel.DropDownItems.Add(new ToolStripMenuItem("Stable", null, async (_, _) => await SetChannelAsync("stable")) { Checked = !_state.BetaChannel });
+        channel.DropDownItems.Add(new ToolStripMenuItem("Beta (test versions)", null, async (_, _) => await SetChannelAsync("beta")) { Checked = _state.BetaChannel });
+        _menu.Items.Add(channel);
         _menu.Items.Add("About Claude Switcher", null, (_, _) => ShowAbout());
         _menu.Items.Add("Exit", null, (_, _) => ExitThread());
         _menu.ResumeLayout();
@@ -179,7 +183,7 @@ internal sealed class TrayApplicationContext : ApplicationContext
         _checkingForUpdate = true;
         try
         {
-            _update = await Updater.CheckAsync(_config.Updates, CancellationToken.None);
+            _update = await Updater.CheckAsync(_config.Updates, _state.BetaChannel, CancellationToken.None);
             _state.LastUpdateCheck = DateTimeOffset.Now;
             _state.Save();
         }
@@ -197,10 +201,10 @@ internal sealed class TrayApplicationContext : ApplicationContext
         if (_update is not { } update)
         {
             if (manual)
-                ShowInfo($"You have the newest version ({Updater.CurrentVersion.ToString(3)}).");
+                ShowInfo($"You have the newest version ({Updater.CurrentVersion.ToString()}).");
             return;
         }
-        string version = update.Version.ToString(3);
+        string version = update.Version.ToString();
         if (manual)
         {
             ShowUpdateDialog();
@@ -209,15 +213,29 @@ internal sealed class TrayApplicationContext : ApplicationContext
         {
             _state.NotifiedVersion = version;
             _state.Save();
-            _tray.ShowBalloonTip(10_000, $"{AppName} {version} is available", "Click here or open the menu to update.", ToolTipIcon.Info);
+            _tray.ShowBalloonTip(10_000, update.Version.IsTest ? $"Beta {version} is available" : $"{AppName} {version} is available", "Click here or open the menu to update.", ToolTipIcon.Info);
         }
+    }
+
+    /// <summary>
+    /// Stable: only stable releases. Beta: also beta versions (GitHub pre-releases, tags like v1.8.0-beta.3).
+    /// Switching checks right away.
+    /// </summary>
+    private async Task SetChannelAsync(string channel)
+    {
+        if (string.Equals(_state.UpdateChannel, channel, StringComparison.OrdinalIgnoreCase))
+            return;
+        _state.UpdateChannel = channel;
+        _state.Save();
+        _update = null;
+        await CheckForUpdatesAsync(manual: true);
     }
 
     private async void ShowUpdateDialog()
     {
         if (_update is not { } update)
             return;
-        string version = update.Version.ToString(3);
+        string version = update.Version.ToString();
         string notes = update.Notes.Trim();
         if (notes.Length > 1200)
             notes = notes[..1200].TrimEnd() + "...";
@@ -230,8 +248,8 @@ internal sealed class TrayApplicationContext : ApplicationContext
         {
             Caption = AppName,
             Icon = TaskDialogIcon.Information,
-            Heading = $"{AppName} {version} is available",
-            Text = $"You have {Updater.CurrentVersion.ToString(3)}. Updating replaces ClaudeSwitcher.exe and restarts the " +
+            Heading = update.Version.IsTest ? $"Beta {version} is available" : $"{AppName} {version} is available",
+            Text = $"You have {Updater.CurrentVersion.ToString()}. Updating replaces ClaudeSwitcher.exe and restarts the " +
                    "switcher; terminals, VS Code and Claude Desktop stay open." + (notes.Length > 0 ? $"\n\n{notes}" : ""),
             Buttons = { install, releasePage, skip, later },
             DefaultButton = install,

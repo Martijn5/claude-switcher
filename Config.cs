@@ -263,6 +263,12 @@ internal sealed class AppState
     /// <summary>Shows the usage percentage in the tray icon.</summary>
     public bool ShowUsage { get; set; } = true;
 
+    /// <summary>Update channel: "stable" (default) or "beta", which also offers beta versions (GitHub pre-releases).</summary>
+    public string UpdateChannel { get; set; } = "stable";
+
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool BetaChannel => string.Equals(UpdateChannel, "beta", StringComparison.OrdinalIgnoreCase);
+
     /// <summary>When GitHub was last asked for a new version.</summary>
     public DateTimeOffset? LastUpdateCheck { get; set; }
 
