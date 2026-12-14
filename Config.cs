@@ -263,6 +263,9 @@ internal sealed class AppState
     /// <summary>Shows the usage percentage in the tray icon.</summary>
     public bool ShowUsage { get; set; } = true;
 
+    /// <summary>Also offer test versions (GitHub pre-releases).</summary>
+    public bool TestVersions { get; set; }
+
     /// <summary>When GitHub was last asked for a new version.</summary>
     public DateTimeOffset? LastUpdateCheck { get; set; }
 

@@ -125,7 +125,13 @@ The switcher looks for a new stable release on GitHub a minute after it starts a
 one, a notification pops up and the menu shows **Update to x.y.z...** at the top. That opens the release notes with
 **Update now** (downloads the release zip, replaces `ClaudeSwitcher.exe` and restarts the switcher; terminals, VS Code
 and Claude Desktop stay open), **Release page**, **Skip this version** and **Later**. **Check for updates** in the menu
-checks right away. Pre-releases (tags like `v1.7.0-beta1`) are never offered.
+checks right away.
+
+**Test versions.** Tick **Include test versions** in the menu to also get pre-releases (versions like `1.8.0-beta1`),
+for trying out a version before it's ready for everyone. Without it they are never offered. A test version comes
+before the release it leads up to (`1.8.0-beta1` < `1.8.0-beta2` < `1.8.0`), so when the real `1.8.0` comes out you
+get it either way. Unticking it doesn't go back to an older version; you stay on the test version until a newer
+stable release appears.
 
 The exe must be in a folder you can write to (not Program Files). Optional settings in `profiles.json`:
 
@@ -140,7 +146,11 @@ The exe must be in a folder you can write to (not Program Files). Optional setti
 **Making a release** (for whoever maintains the repo): set `<Version>` in `ClaudeSwitcher.csproj`, merge to main, then
 push a tag with the same version: `git tag v1.6.0 && git push origin v1.6.0`. The **Release** GitHub Action builds the
 exe, makes `claude-switcher-1.6.0.zip` and publishes the release. You can also create the tag under **Releases > Draft a
-new release** on GitHub, which starts the same Action and adds the zip to that release. Tick **Set as a pre-release** for a test version.
+new release** on GitHub, which starts the same Action and adds the zip to that release.
+
+**Making a test version:** the same, with a version like `1.8.0-beta1` in `<Version>` and tag `v1.8.0-beta1` (they must
+match), from any branch: choose that branch as *Target* when drafting the release, and tick **Set as a pre-release**.
+Only switchers with **Include test versions** ticked offer it.
 
 ## Work only
 
