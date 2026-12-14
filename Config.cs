@@ -220,6 +220,8 @@ internal static class ConfigStore
                 BrowserProfileDirectory = "Profile 1",
                 Desktop = 1,
                 ClaudeDesktopUserDataDir = @"%LOCALAPPDATA%\ClaudeSwitcher\Work\claude-desktop",
+                // An API key has no plan limit: show this month's estimated spend against a budget (US dollars).
+                Usage = new UsageSettings { Source = "apiSpend", MonthlyBudget = 100m },
             },
         },
     };

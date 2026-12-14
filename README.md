@@ -106,7 +106,7 @@ Where the number comes from depends on how the profile's Claude Code is logged i
 - **API key, for example via `apiKeyHelper` (apiSpend)**: an API key has no plan limit, so the switcher estimates
   what this profile's Claude Code spent this calendar month, from the token counts Claude Code writes to its local
   history (`<claudeConfigDir>\projects`) and Anthropic's list prices. Set `monthlyBudget` (US dollars) to see it as a
-  percentage; without one the tooltip and menu show the amount only. It's an estimate: it only counts Claude Code on
+  percentage; without one the tooltip and menu show the amount only. The month runs from the 1st (00:00, your local time), so the figure starts at 0 again on the first day of each month. It's an estimate: it only counts Claude Code on
   this PC with this profile, Claude Code deletes history older than 30 days by default (`cleanupPeriodDays`), and a
   company gateway may charge other prices. The key itself is never read.
 
