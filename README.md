@@ -89,6 +89,42 @@ at least one profile has its own `claudeDesktopUserDataDir`.
 - Switching between desktops quickly while a program is still starting can make it appear on the desktop you
   switched to.
 
+## Usage in the icon
+
+The tray icon shows how much of the active profile's limit you've used, as a number in the icon (Windows doesn't
+allow text next to a tray icon). Hover over the icon to see the usage of every profile that's showing, and the menu
+lists the details, such as when a limit resets. From 90% the number turns yellow. Untick **Show usage in icon** for
+the plain icon; the tooltip and menu keep the figures.
+
+Where the number comes from depends on how the profile's Claude Code is logged in:
+
+- **Pro or Max login (subscription)**: the plan's usage limits, the same figures as `/usage` in Claude Code and
+  Settings > Usage on claude.ai. The icon shows the 5-hour session limit; set `"window": "week"` for the weekly
+  limit. The switcher reads the login token Claude Code keeps in `<claudeConfigDir>\.credentials.json` and asks
+  `api.anthropic.com` every 5 minutes. It never changes or refreshes that token. When the token has expired (after
+  some hours without Claude Code), the menu asks you to start Claude Code in that profile once.
+- **API key, for example via `apiKeyHelper` (apiSpend)**: an API key has no plan limit, so the switcher estimates
+  what this profile's Claude Code spent this calendar month, from the token counts Claude Code writes to its local
+  history (`<claudeConfigDir>\projects`) and Anthropic's list prices. Set `monthlyBudget` (US dollars) to see it as a
+  percentage; without one the tooltip and menu show the amount only. It's an estimate: it only counts Claude Code on
+  this PC with this profile, Claude Code deletes history older than 30 days by default (`cleanupPeriodDays`), and a
+  company gateway may charge other prices. The key itself is never read.
+
+```jsonc
+"usage": { "source": "apiSpend", "monthlyBudget": 100 }   // Work: API key
+"usage": { "source": "subscription", "window": "week" }    // Private: weekly instead of 5-hour limit
+```
+
+`source` is `auto` by default: `subscription` when the profile has a Pro/Max login, otherwise `apiSpend`. Use
+`"source": "off"` to show nothing for a profile.
+
+## Work only
+
+Tick **Work only** to hide your personal profiles: they disappear from the menu, the icon and the tooltip, and their
+usage isn't fetched. Untick it to bring them back. A profile named `Private`, `Personal` or `Privé` counts as
+personal; set `"personal": true` or `false` on a profile to decide yourself. In Multiple desktops mode the icon turns
+grey on a personal profile's desktop. The setting is kept in `state.json`.
+
 ## Profile fields
 
 | Field | Required | What it does |
@@ -106,6 +142,8 @@ at least one profile has its own `claudeDesktopUserDataDir`.
 | `environment` | no | Variables for everything the profile opens. A value sets one; `null` removes one inherited from Windows. |
 | `showClaudeAi` | no | `false` hides **Open claude.ai** for this profile, e.g. where claude.ai is blocked at work. Default `true`. |
 | `showClaudeDesktop` | no | `false` hides **Open Claude Desktop** for this profile, e.g. where Claude Desktop is blocked at work. Default `true`. |
+| `personal` | no | `true` hides this profile in **Work only** mode. Default: `true` for a profile named Private, Personal or Privé. |
+| `usage` | no | What the icon shows for this profile: `source` (`auto`, `subscription`, `apiSpend`, `off`), `window` (`session` or `week`) and `monthlyBudget`. See **Usage in the icon**. |
 
 Top-level options, all optional: `vscodeCommand` (path to `code.cmd` or `Code.exe`), `claudeDesktopExe`
 (defaults to `%LOCALAPPDATA%\AnthropicClaude\claude.exe`) and `claudeDesktopAppId` for the Microsoft Store edition of
@@ -127,6 +165,8 @@ the terminal or VS Code will open, so a typo can't silently create a new, empty 
   `CLAUDE_CONFIG_DIR` is set for it too, when the folder exists.
 - **Set up profile**: creates `claudeConfigDir`, `vscodeUserDataDir`, `vscodeExtensionsDir` and
   `claudeDesktopUserDataDir` if they're missing, and checks that `browserExe` exists.
+- **Work only**: hides personal profiles (see above). The setting is kept in `state.json`.
+- **Show usage in icon**: the usage percentage in the tray icon (see above).
 - **Multiple desktops**: opens each profile on its own Windows desktop (see above). The setting is kept in `state.json`.
 - **Start with Windows**: adds or removes `ClaudeSwitcher` under
   `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`. If you move the exe, starting it once updates the entry.
@@ -162,7 +202,7 @@ the terminal or VS Code will open, so a typo can't silently create a new, empty 
   start directly. Set `claudeDesktopAppId` to its app ID instead (`Get-StartApps | Where-Object Name -like '*Claude*'`,
   AppID column). The switcher then asks Windows to start it, passing `--user-data-dir`. Windows starts it, not the
   switcher, so the profile's `CLAUDE_CONFIG_DIR` and `environment` don't reach it.
-- **Your own files**: state such as the last-used profile and the Multiple desktops setting lives in `%APPDATA%\ClaudeSwitcher\state.json`, separate
+- **Your own files**: state such as the last-used profile and the Multiple desktops, Work only and Show usage settings lives in `%APPDATA%\ClaudeSwitcher\state.json`, separate
   from `profiles.json`, so the app never rewrites your profiles file.
 - **Unsigned exe**: Windows SmartScreen may warn the first time you run a build you didn't make yourself.
 
@@ -176,5 +216,6 @@ the terminal or VS Code will open, so a typo can't silently create a new, empty 
 | `AppCloser.cs` | Closes or, after you confirm, force-quits the other profile's Claude Desktop. |
 | `PackagedApp.cs` | Starts the Microsoft Store edition of Claude Desktop by app ID. |
 | `VirtualDesktops.cs` | Switches to a profile's Windows desktop in Multiple desktops mode. |
+| `Usage.cs` | Reads plan usage (Pro/Max) and estimates API spend for the icon. |
 | `Launcher.cs` | Starts the terminal, VS Code, browser and Claude Desktop; sets up profile folders. |
 | `Config.cs` | Reads and validates `profiles.json`; keeps `state.json`. |

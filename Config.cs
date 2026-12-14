@@ -46,6 +46,20 @@ internal sealed class Profile
     public bool ShowClaudeDesktop { get; set; } = true;
 
     /// <summary>
+    /// Marks a personal profile, which Work only mode hides. When left out, a profile named Private, Personal or
+    /// Privé counts as personal.
+    /// </summary>
+    public bool? Personal { get; set; }
+
+    [JsonIgnore]
+    public bool IsPersonal => Personal ?? PersonalNames.Contains(Name);
+
+    private static readonly HashSet<string> PersonalNames = new(StringComparer.OrdinalIgnoreCase) { "Private", "Personal", "Privé", "Prive" };
+
+    /// <summary>How the tray icon shows this profile's usage. Left out: <see cref="UsageSettings"/> defaults.</summary>
+    public UsageSettings? Usage { get; set; }
+
+    /// <summary>
     /// Optional variables for everything this profile starts (terminal, VS Code, Claude Desktop).
     /// A value sets the variable; null removes one inherited from Windows, such as a work ANTHROPIC_API_KEY.
     /// </summary>
@@ -59,6 +73,23 @@ internal sealed class Profile
     public string HexColor => $"#{Color.R:X2}{Color.G:X2}{Color.B:X2}";
 
     internal void ResolveColor() => Color = ColorTranslator.FromHtml(TrayColor.Trim());
+}
+
+/// <summary>The "usage" block of a profile.</summary>
+internal sealed class UsageSettings
+{
+    /// <summary>
+    /// "auto" (default): "subscription" when the profile's Claude Code is logged in with a Pro/Max account, otherwise
+    /// "apiSpend". "subscription": plan usage limits from Anthropic. "apiSpend": cost of this profile's Claude Code
+    /// use this month, estimated from its local history. "off": no usage for this profile.
+    /// </summary>
+    public string Source { get; set; } = "auto";
+
+    /// <summary>For subscriptions: "session" (the 5-hour limit, default) or "week" (the weekly limit).</summary>
+    public string Window { get; set; } = "session";
+
+    /// <summary>For apiSpend: monthly budget in US dollars. Without one the menu shows the amount, but no percentage.</summary>
+    public decimal? MonthlyBudget { get; set; }
 }
 
 internal sealed class ConfigException(string message) : Exception(message);
@@ -137,6 +168,17 @@ internal static class ConfigStore
                         throw new ConfigException($"profiles.json: set CLAUDE_CONFIG_DIR for \"{profile.Name}\" with \"claudeConfigDir\", not in \"environment\".");
                 }
             }
+            if (profile.Usage is { } usage)
+            {
+                usage.Source = (usage.Source ?? "auto").Trim().ToLowerInvariant();
+                usage.Window = (usage.Window ?? "session").Trim().ToLowerInvariant();
+                if (usage.Source is not ("auto" or "subscription" or "apispend" or "off"))
+                    throw new ConfigException($"profiles.json: \"source\" in the usage of \"{profile.Name}\" must be \"auto\", \"subscription\", \"apiSpend\" or \"off\".");
+                if (usage.Window is not ("session" or "week"))
+                    throw new ConfigException($"profiles.json: \"window\" in the usage of \"{profile.Name}\" must be \"session\" or \"week\".");
+                if (usage.MonthlyBudget is <= 0)
+                    throw new ConfigException($"profiles.json: \"monthlyBudget\" for \"{profile.Name}\" must be more than 0.");
+            }
             try
             {
                 profile.ResolveColor();
@@ -190,6 +232,12 @@ internal sealed class AppState
 
     /// <summary>Multiple desktops mode: open each profile on its own virtual desktop.</summary>
     public bool MultipleDesktops { get; set; }
+
+    /// <summary>Work only mode: personal profiles are hidden from the menu and the icon, and their usage isn't fetched.</summary>
+    public bool WorkOnly { get; set; }
+
+    /// <summary>Shows the usage percentage in the tray icon.</summary>
+    public bool ShowUsage { get; set; } = true;
     public Dictionary<string, string> LastFolders { get; set; } = new(StringComparer.OrdinalIgnoreCase);
 
     public static AppState Load()
