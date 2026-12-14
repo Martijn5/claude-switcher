@@ -18,7 +18,8 @@ internal sealed class TrayApplicationContext : ApplicationContext
     private SwitcherConfig _config = new();
     private string? _configError;
     private Icon? _icon;
-    private Color? _iconColor;
+    private string? _iconKey;
+    private readonly UsageMonitor _usage = new();
     private readonly System.Windows.Forms.Timer _desktopTimer = new() { Interval = 500 };
     private int? _desktopNumber;
 
@@ -32,6 +33,7 @@ internal sealed class TrayApplicationContext : ApplicationContext
         _menu.Opening += (_, e) =>
         {
             LoadConfig();
+            _usage.Refresh();
             BuildMenu();
             UpdateTrayIcon();
             e.Cancel = false;
@@ -45,6 +47,10 @@ internal sealed class TrayApplicationContext : ApplicationContext
         // In Multiple desktops mode the icon takes the color of the profile on the desktop that's showing.
         _desktopTimer.Tick += (_, _) => OnDesktopTimer();
         UpdateDesktopTracking();
+
+        // Usage of the profiles that are showing; in Work only mode personal profiles aren't asked at all.
+        _usage.Changed += UpdateTrayIcon;
+        _usage.Start(VisibleProfiles);
 
         if (_configError is not null)
             ShowWarning(_configError);
@@ -78,18 +84,75 @@ internal sealed class TrayApplicationContext : ApplicationContext
             _menu.Items.Add(new ToolStripMenuItem("profiles.json has an error (click to edit)", null, (_, _) => EditProfiles()) { ForeColor = Color.Firebrick });
         else if (_config.Profiles.Count == 0)
             _menu.Items.Add(new ToolStripMenuItem("No profiles in profiles.json") { Enabled = false });
+        else if (VisibleProfiles().Count == 0)
+            _menu.Items.Add(new ToolStripMenuItem("Work only: no work profile in profiles.json") { Enabled = false });
 
-        foreach (Profile profile in _config.Profiles)
+        List<Profile> visible = VisibleProfiles();
+        foreach (Profile profile in visible)
             _menu.Items.Add(BuildProfileMenu(profile, _config));
+
+        List<ToolStripItem> usageLines = BuildUsageLines(visible);
+        if (usageLines.Count > 0)
+        {
+            _menu.Items.Add(new ToolStripSeparator());
+            _menu.Items.AddRange(usageLines.ToArray());
+        }
 
         _menu.Items.Add(new ToolStripSeparator());
         _menu.Items.Add("Edit profiles...", null, (_, _) => EditProfiles());
+        _menu.Items.Add(new ToolStripMenuItem("Work only", null, (_, _) => ToggleWorkOnly()) { Checked = _state.WorkOnly });
+        _menu.Items.Add(new ToolStripMenuItem("Show usage in icon", null, (_, _) => ToggleShowUsage()) { Checked = _state.ShowUsage });
         _menu.Items.Add(new ToolStripMenuItem("Multiple desktops", null, (_, _) => ToggleMultipleDesktops()) { Checked = _state.MultipleDesktops });
         _menu.Items.Add(new ToolStripMenuItem("Start with Windows", null, (_, _) => ToggleStartup()) { Checked = StartupRegistration.IsEnabled() });
         _menu.Items.Add(new ToolStripSeparator());
         _menu.Items.Add("About Claude Switcher", null, (_, _) => ShowAbout());
         _menu.Items.Add("Exit", null, (_, _) => ExitThread());
         _menu.ResumeLayout();
+    }
+
+    /// <summary>The profiles the menu and icon show: all of them, or in Work only mode all but the personal ones.</summary>
+    private List<Profile> VisibleProfiles() =>
+        _config.Profiles.Where(p => !_state.WorkOnly || !p.IsPersonal).ToList();
+
+    /// <summary>One grey line per usage figure, e.g. "Private · Pro: 42% of 5-hour limit, resets 15:00".</summary>
+    private List<ToolStripItem> BuildUsageLines(List<Profile> profiles)
+    {
+        var lines = new List<ToolStripItem>();
+        foreach (Profile profile in profiles)
+        {
+            if (_usage.Get(profile) is not { } reading)
+                continue;
+            foreach (string detail in reading.Details)
+            {
+                lines.Add(new ToolStripMenuItem($"{profile.Name} · {detail}")
+                {
+                    Enabled = false,
+                    ToolTipText = $"Updated {reading.At.ToLocalTime():HH:mm}",
+                });
+            }
+        }
+        return lines;
+    }
+
+    private void ToggleWorkOnly()
+    {
+        _state.WorkOnly = !_state.WorkOnly;
+        _state.Save();
+        _usage.Refresh();
+        UpdateTrayIcon();
+        if (_state.WorkOnly && _config.Profiles.Count > 0 && _config.Profiles.All(p => !p.IsPersonal))
+        {
+            ShowInfo("Work only is on, but no profile counts as personal, so nothing is hidden.\n\n" +
+                     "Choose Edit profiles... and add \"personal\": true to the profiles to hide (a profile named " +
+                     "Private or Personal counts as personal without it).");
+        }
+    }
+
+    private void ToggleShowUsage()
+    {
+        _state.ShowUsage = !_state.ShowUsage;
+        _state.Save();
+        UpdateTrayIcon();
     }
 
     private ToolStripMenuItem BuildProfileMenu(Profile profile, SwitcherConfig config)
@@ -107,9 +170,11 @@ internal sealed class TrayApplicationContext : ApplicationContext
         item.DropDownItems.Add("Open VS Code", null, (_, _) =>
             RunExclusive(AppKind.VsCode, profile, config, () => OnProfileDesktop(profile, () => Launcher.OpenVsCode(profile, config, folder: null))));
         item.DropDownItems.Add("Open VS Code in folder...", null, (_, _) => OpenVsCodeInFolder(profile, config));
-        item.DropDownItems.Add("Open claude.ai", null, (_, _) => Run(profile, () => OnProfileDesktop(profile, () => Launcher.OpenClaudeAi(profile))));
-        item.DropDownItems.Add("Open Claude Desktop", null, (_, _) =>
-            RunExclusive(AppKind.ClaudeDesktop, profile, config, () => OnProfileDesktop(profile, () => Launcher.OpenClaudeDesktop(profile, config))));
+        if (profile.ShowClaudeAi)
+            item.DropDownItems.Add("Open claude.ai", null, (_, _) => Run(profile, () => OnProfileDesktop(profile, () => Launcher.OpenClaudeAi(profile))));
+        if (profile.ShowClaudeDesktop)
+            item.DropDownItems.Add("Open Claude Desktop", null, (_, _) =>
+                RunExclusive(AppKind.ClaudeDesktop, profile, config, () => OnProfileDesktop(profile, () => Launcher.OpenClaudeDesktop(profile, config))));
         item.DropDownItems.Add(new ToolStripSeparator());
         item.DropDownItems.Add("Set up profile", null, (_, _) => Run(profile, () =>
             MessageBox.Show(Launcher.SetUpProfile(profile), AppName, MessageBoxButtons.OK, MessageBoxIcon.Information)));
@@ -193,9 +258,14 @@ internal sealed class TrayApplicationContext : ApplicationContext
     /// </summary>
     private Profile? ActiveProfile()
     {
-        if (_state.MultipleDesktops && _desktopNumber is int number)
-            return _config.Profiles.FirstOrDefault(p => p.Desktop == number);
-        return _config.Profiles.FirstOrDefault(p => string.Equals(p.Name, _state.LastProfile, StringComparison.OrdinalIgnoreCase));
+        Profile? active = _state.MultipleDesktops && _desktopNumber is int number
+            ? _config.Profiles.FirstOrDefault(p => p.Desktop == number)
+            : _config.Profiles.FirstOrDefault(p => string.Equals(p.Name, _state.LastProfile, StringComparison.OrdinalIgnoreCase));
+        if (!_state.WorkOnly || active is { IsPersonal: false })
+            return active;
+        // Work only: never show a personal profile. With a single work profile, that one is the active one.
+        List<Profile> visible = VisibleProfiles();
+        return visible.Count == 1 ? visible[0] : null;
     }
 
     /// <summary>Like <see cref="Run"/>, but first makes sure no other profile has this tool open.</summary>
@@ -350,14 +420,26 @@ internal sealed class TrayApplicationContext : ApplicationContext
     private void UpdateTrayIcon()
     {
         Profile? last = ActiveProfile();
-        _tray.Text = Truncate(last is null ? $"{AppName} {AppVersion.Display}" : $"{AppName} {AppVersion.Display}: {last.Name}", 127);
+        UsageReading? reading = last is null ? null : _usage.Get(last);
+
+        // Tooltip: version and active profile, then a line per visible profile with usage (active one first).
+        var tooltip = new List<string> { last is null ? $"{AppName} {AppVersion.Display}" : $"{AppName} {AppVersion.Display}: {last.Name}" };
+        foreach (Profile profile in VisibleProfiles().OrderBy(p => ReferenceEquals(p, last) ? 0 : 1))
+        {
+            if (_usage.Get(profile) is { } r)
+                tooltip.Add($"{profile.Name}: {r.Short}");
+        }
+        _tray.Text = Truncate(string.Join("\n", tooltip), 127);
 
         Color color = last?.Color ?? NeutralColor;
-        if (_icon is not null && _iconColor == color)
+        string? number = _state.ShowUsage && reading?.Percent is double percent ? IconFactory.FormatPercent(percent) : null;
+        string key = $"{color.ToArgb()}|{number}";
+        if (_icon is not null && _iconKey == key)
             return;
         Icon? old = _icon;
-        _icon = IconFactory.CreateTrayIcon(color, SystemInformation.SmallIconSize.Width);
-        _iconColor = color;
+        int size = SystemInformation.SmallIconSize.Width;
+        _icon = number is null ? IconFactory.CreateTrayIcon(color, size) : IconFactory.CreateUsageIcon(color, number, reading!.Percent!.Value, size);
+        _iconKey = key;
         _tray.Icon = _icon;
         old?.Dispose();
     }
@@ -427,6 +509,7 @@ internal sealed class TrayApplicationContext : ApplicationContext
     {
         _tray.Visible = false;
         _desktopTimer.Dispose();
+        _usage.Dispose();
         _tray.Dispose();
         _menu.Dispose();
         _icon?.Dispose();
@@ -521,6 +604,80 @@ internal static class IconFactory
             }
         }
 
+        IntPtr handle = bitmap.GetHicon();
+        try
+        {
+            using Icon borrowed = Icon.FromHandle(handle);
+            return (Icon)borrowed.Clone();
+        }
+        finally
+        {
+            DestroyIcon(handle);
+        }
+    }
+
+    /// <summary>The number shown in the icon: "0" to "100", and "99+" over 100 (an API budget can be overspent).</summary>
+    public static string FormatPercent(double percent)
+    {
+        double rounded = Math.Round(Math.Max(0, percent), MidpointRounding.AwayFromZero);
+        return rounded > 100 ? "99+" : rounded.ToString("0", System.Globalization.CultureInfo.InvariantCulture);
+    }
+
+    /// <summary>
+    /// A rounded square in the profile color with the usage percentage in it. Windows can't show text next to a
+    /// tray icon, so the number goes inside. From 90% the number turns yellow.
+    /// </summary>
+    public static Icon CreateUsageIcon(Color color, string text, double percent, int size)
+    {
+        using var bitmap = new Bitmap(size, size);
+        using (Graphics g = Graphics.FromImage(bitmap))
+        {
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
+            g.Clear(Color.Transparent);
+
+            float radius = size * 0.22f;
+            using (GraphicsPath path = RoundedRect(new RectangleF(0, 0, size - 0.5f, size - 0.5f), radius))
+            using (var fill = new SolidBrush(color))
+                g.FillPath(fill, path);
+
+            Color textColor = percent >= 90 ? Color.FromArgb(0xFD, 0xE0, 0x47) : Color.White;
+            using var format = new StringFormat(StringFormat.GenericTypographic)
+            {
+                Alignment = StringAlignment.Center,
+                LineAlignment = StringAlignment.Center,
+                FormatFlags = StringFormatFlags.NoWrap,
+            };
+            // Largest bold font whose text fits the icon width.
+            float fontSize = size * 0.8f;
+            Font font = new("Segoe UI", fontSize, FontStyle.Bold, GraphicsUnit.Pixel);
+            while (fontSize > 5 && g.MeasureString(text, font, PointF.Empty, format).Width > size * 0.98f)
+            {
+                font.Dispose();
+                fontSize -= 0.5f;
+                font = new Font("Segoe UI", fontSize, FontStyle.Bold, GraphicsUnit.Pixel);
+            }
+            using (font)
+            using (var brush = new SolidBrush(textColor))
+                g.DrawString(text, font, brush, new RectangleF(0, 0.5f, size, size), format);
+        }
+        return ToIcon(bitmap);
+    }
+
+    private static GraphicsPath RoundedRect(RectangleF r, float radius)
+    {
+        float d = radius * 2;
+        var path = new GraphicsPath();
+        path.AddArc(r.X, r.Y, d, d, 180, 90);
+        path.AddArc(r.Right - d, r.Y, d, d, 270, 90);
+        path.AddArc(r.Right - d, r.Bottom - d, d, d, 0, 90);
+        path.AddArc(r.X, r.Bottom - d, d, d, 90, 90);
+        path.CloseFigure();
+        return path;
+    }
+
+    private static Icon ToIcon(Bitmap bitmap)
+    {
         IntPtr handle = bitmap.GetHicon();
         try
         {

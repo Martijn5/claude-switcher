@@ -22,7 +22,11 @@
       "desktop": 2,
       // Variables for everything this profile opens. null removes one that Windows has set, so a work
       // ANTHROPIC_API_KEY can't take over from the Pro/Max login of this profile.
-      "environment": { "ANTHROPIC_API_KEY": null }
+      "environment": { "ANTHROPIC_API_KEY": null },
+      // Hidden when Work only is ticked. A profile named Private counts as personal without this line.
+      "personal": true,
+      // Pro/Max login: the icon shows the 5-hour limit; "week" shows the weekly limit instead.
+      "usage": { "source": "subscription", "window": "session" }
       // No claudeDesktopUserDataDir: Claude Desktop uses its normal data folder for this profile.
     },
     {
@@ -34,7 +38,13 @@
       "browserExe": "%ProgramFiles(x86)%\\Microsoft\\Edge\\Application\\msedge.exe",
       "browserProfileDirectory": "Profile 1",
       "desktop": 1,
-      "claudeDesktopUserDataDir": "%LOCALAPPDATA%\\ClaudeSwitcher\\Work\\claude-desktop"
+      "claudeDesktopUserDataDir": "%LOCALAPPDATA%\\ClaudeSwitcher\\Work\\claude-desktop",
+      // Hide menu items this profile can't use, e.g. where claude.ai and Claude Desktop are blocked at work.
+      // Both default to true.
+      "showClaudeAi": false,
+      "showClaudeDesktop": false,
+      // API key (e.g. apiKeyHelper): the icon shows this month's estimated Claude Code spend as a share of the budget (US$).
+      "usage": { "source": "apiSpend", "monthlyBudget": 100 }
     }
   ]
 }

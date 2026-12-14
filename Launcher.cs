@@ -193,10 +193,13 @@ internal static class Launcher
             }
         }
 
-        string? browser = PathUtil.Expand(profile.BrowserExe);
-        report.AppendLine(browser is not null && File.Exists(browser)
-            ? $"browserExe: found (the browser creates \"{profile.BrowserProfileDirectory}\" itself on first use)"
-            : $"browserExe: not found ({browser ?? "not set"})");
+        if (profile.ShowClaudeAi)
+        {
+            string? browser = PathUtil.Expand(profile.BrowserExe);
+            report.AppendLine(browser is not null && File.Exists(browser)
+                ? $"browserExe: found (the browser creates \"{profile.BrowserProfileDirectory}\" itself on first use)"
+                : $"browserExe: not found ({browser ?? "not set"})");
+        }
         var inherited = InheritedAuthVariables(profile, Environment.GetEnvironmentVariables().Keys.Cast<string>());
         if (inherited.Count > 0)
         {
