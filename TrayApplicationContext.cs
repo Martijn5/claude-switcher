@@ -128,7 +128,10 @@ internal sealed class TrayApplicationContext : ApplicationContext
         _menu.Items.Add(new ToolStripMenuItem("Start with Windows", null, (_, _) => ToggleStartup()) { Checked = StartupRegistration.IsEnabled() });
         _menu.Items.Add(new ToolStripSeparator());
         _menu.Items.Add("Check for updates", null, async (_, _) => await CheckForUpdatesAsync(manual: true));
-        _menu.Items.Add(new ToolStripMenuItem("Include test versions", null, async (_, _) => await ToggleTestVersionsAsync()) { Checked = _state.TestVersions });
+        var channel = new ToolStripMenuItem("Update channel");
+        channel.DropDownItems.Add(new ToolStripMenuItem("Stable", null, async (_, _) => await SetChannelAsync("stable")) { Checked = !_state.BetaChannel });
+        channel.DropDownItems.Add(new ToolStripMenuItem("Beta (test versions)", null, async (_, _) => await SetChannelAsync("beta")) { Checked = _state.BetaChannel });
+        _menu.Items.Add(channel);
         _menu.Items.Add("About Claude Switcher", null, (_, _) => ShowAbout());
         _menu.Items.Add("Exit", null, (_, _) => ExitThread());
         _menu.ResumeLayout();
@@ -180,7 +183,7 @@ internal sealed class TrayApplicationContext : ApplicationContext
         _checkingForUpdate = true;
         try
         {
-            _update = await Updater.CheckAsync(_config.Updates, _state.TestVersions, CancellationToken.None);
+            _update = await Updater.CheckAsync(_config.Updates, _state.BetaChannel, CancellationToken.None);
             _state.LastUpdateCheck = DateTimeOffset.Now;
             _state.Save();
         }
@@ -210,18 +213,22 @@ internal sealed class TrayApplicationContext : ApplicationContext
         {
             _state.NotifiedVersion = version;
             _state.Save();
-            _tray.ShowBalloonTip(10_000, update.Version.IsTest ? $"Test version {version} is available" : $"{AppName} {version} is available", "Click here or open the menu to update.", ToolTipIcon.Info);
+            _tray.ShowBalloonTip(10_000, update.Version.IsTest ? $"Beta {version} is available" : $"{AppName} {version} is available", "Click here or open the menu to update.", ToolTipIcon.Info);
         }
     }
 
-    /// <summary>Test versions are GitHub pre-releases (tags like v1.7.0-beta1). Turning this on checks right away.</summary>
-    private async Task ToggleTestVersionsAsync()
+    /// <summary>
+    /// Stable: only stable releases. Beta: also beta versions (GitHub pre-releases, tags like v1.8.0-beta.3).
+    /// Switching checks right away.
+    /// </summary>
+    private async Task SetChannelAsync(string channel)
     {
-        _state.TestVersions = !_state.TestVersions;
+        if (string.Equals(_state.UpdateChannel, channel, StringComparison.OrdinalIgnoreCase))
+            return;
+        _state.UpdateChannel = channel;
         _state.Save();
         _update = null;
-        if (_state.TestVersions)
-            await CheckForUpdatesAsync(manual: true);
+        await CheckForUpdatesAsync(manual: true);
     }
 
     private async void ShowUpdateDialog()
@@ -241,7 +248,7 @@ internal sealed class TrayApplicationContext : ApplicationContext
         {
             Caption = AppName,
             Icon = TaskDialogIcon.Information,
-            Heading = update.Version.IsTest ? $"Test version {version} is available" : $"{AppName} {version} is available",
+            Heading = update.Version.IsTest ? $"Beta {version} is available" : $"{AppName} {version} is available",
             Text = $"You have {Updater.CurrentVersion.ToString()}. Updating replaces ClaudeSwitcher.exe and restarts the " +
                    "switcher; terminals, VS Code and Claude Desktop stay open." + (notes.Length > 0 ? $"\n\n{notes}" : ""),
             Buttons = { install, releasePage, skip, later },

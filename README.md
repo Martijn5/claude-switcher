@@ -127,11 +127,11 @@ one, a notification pops up and the menu shows **Update to x.y.z...** at the top
 and Claude Desktop stay open), **Release page**, **Skip this version** and **Later**. **Check for updates** in the menu
 checks right away.
 
-**Test versions.** Tick **Include test versions** in the menu to also get pre-releases (versions like `1.8.0-beta1`),
-for trying out a version before it's ready for everyone. Without it they are never offered. A test version comes
-before the release it leads up to (`1.8.0-beta1` < `1.8.0-beta2` < `1.8.0`), so when the real `1.8.0` comes out you
-get it either way. Unticking it doesn't go back to an older version; you stay on the test version until a newer
-stable release appears.
+**Update channel.** Under **Update channel** in the menu, choose **Stable** (default) or **Beta (test versions)**.
+Beta also offers beta versions (`1.8.0-beta.3`), for trying out changes before they're ready for everyone. A beta
+comes before the release it leads up to (`1.8.0-beta.3` < `1.8.0-beta.12` < `1.8.0`), so when `1.8.0` comes out you
+get it on either channel. Switching back to Stable doesn't go back to an older version: you keep the beta until a
+newer stable release appears.
 
 The exe must be in a folder you can write to (not Program Files). Optional settings in `profiles.json`:
 
@@ -143,14 +143,19 @@ The exe must be in a folder you can write to (not Program Files). Optional setti
 }
 ```
 
-**Making a release** (for whoever maintains the repo): set `<Version>` in `ClaudeSwitcher.csproj`, merge to main, then
-push a tag with the same version: `git tag v1.6.0 && git push origin v1.6.0`. The **Release** GitHub Action builds the
-exe, makes `claude-switcher-1.6.0.zip` and publishes the release. You can also create the tag under **Releases > Draft a
-new release** on GitHub, which starts the same Action and adds the zip to that release.
+### Making releases
 
-**Making a test version:** the same, with a version like `1.8.0-beta1` in `<Version>` and tag `v1.8.0-beta1` (they must
-match), from any branch: choose that branch as *Target* when drafting the release, and tick **Set as a pre-release**.
-Only switchers with **Include test versions** ticked offer it.
+The **Release** GitHub Action makes them; nobody has to tag or upload anything:
+
+- **Stable**: raise `<Version>` in `ClaudeSwitcher.csproj` (say to `1.8.0`) and merge to `main`. The Action builds
+  `claude-switcher-1.8.0.zip` and publishes release `v1.8.0`. Pushes to main that keep the same `<Version>` make no
+  release.
+- **Beta**: push to the `beta` branch. Every push publishes a pre-release `v<Version>-beta.<number>`, for example
+  `v1.8.0-beta.12`. On `beta`, set `<Version>` to the version you're working towards (higher than the current stable
+  one). When it's ready, merge `beta` into `main`: that publishes the stable `1.8.0`.
+
+A release you make by hand on GitHub (**Draft a new release** with a new tag like `v1.8.0`, matching `<Version>`) also
+gets its zip attached by the Action.
 
 ## Work only
 

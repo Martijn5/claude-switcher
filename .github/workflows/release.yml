@@ -1,14 +1,26 @@
-# Builds a release when a version tag is pushed, e.g.:
-#   git tag v1.6.0 && git push origin v1.6.0
-# A tag with a dash (v1.6.0-beta1) becomes a pre-release, which the app's update check skips.
+# Releases are made automatically:
+#
+# - Stable: a push to main whose <Version> in ClaudeSwitcher.csproj (e.g. 1.8.0) has no release yet
+#   publishes release v1.8.0. Pushes that don't change <Version> make no release.
+# - Beta: every push to the beta branch publishes a pre-release v<Version>-beta.<number>, e.g. v1.8.0-beta.12.
+#   On beta, <Version> is the version the work is heading for (higher than the current stable release).
+#   Only switchers on the Beta update channel offer these.
+#
+# A release made by hand on GitHub (Draft a new release, new tag) also gets its zip attached.
 name: Release
 
 on:
   push:
+    branches: [main, beta]
     tags: ["v*"]
+  workflow_dispatch:
 
 permissions:
   contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
 
 jobs:
   release:
@@ -16,46 +28,69 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Decide the version
+        id: version
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $version = ([xml](Get-Content ClaudeSwitcher.csproj)).Project.PropertyGroup.Version | Where-Object { $_ } | Select-Object -First 1
+          $core = $version.Split('-')[0]
+          $ref = "${{ github.ref }}"
+          $existing = $false
+          if ($ref -like "refs/tags/*") {
+            $full = "${{ github.ref_name }}".TrimStart('v')
+            if ($full.Split('-')[0] -ne $core) { throw "Tag ${{ github.ref_name }} does not match <Version>$version</Version>" }
+            gh release view "v$full" *> $null
+            $existing = ($LASTEXITCODE -eq 0)
+          } elseif ($ref -eq "refs/heads/beta") {
+            $full = "$core-beta.${{ github.run_number }}"
+          } else {
+            if ($version.Contains('-')) { "No stable release: <Version>$version</Version> is a test version."; "skip=true" >> $env:GITHUB_OUTPUT; exit 0 }
+            $full = $version
+            gh release view "v$full" *> $null
+            if ($LASTEXITCODE -eq 0) { "v$full already exists; bump <Version> to release."; "skip=true" >> $env:GITHUB_OUTPUT; exit 0 }
+          }
+          "full=$full" >> $env:GITHUB_OUTPUT
+          "existing=$($existing.ToString().ToLower())" >> $env:GITHUB_OUTPUT
+          "skip=false" >> $env:GITHUB_OUTPUT
+          "Version: $full"
+          exit 0
+
       - uses: actions/setup-dotnet@v4
+        if: steps.version.outputs.skip != 'true'
         with:
           dotnet-version: "8.0.x"
 
-      - name: Check the tag matches <Version> in the project file
-        shell: pwsh
-        run: |
-          $version = ([xml](Get-Content ClaudeSwitcher.csproj)).Project.PropertyGroup.Version | Where-Object { $_ } | Select-Object -First 1
-          $tag = "${{ github.ref_name }}"
-          if ($tag.TrimStart('v') -ne $version -and -not $tag.TrimStart('v').StartsWith("$version-")) {
-            throw "Tag $tag does not match <Version>$version</Version> in ClaudeSwitcher.csproj"
-          }
-          "VERSION=$version" | Out-File -FilePath $env:GITHUB_ENV -Append
-
       - name: Build
-        run: dotnet publish -c Release -r win-x64 --self-contained false -p:PublishSingleFile=true -o publish
+        if: steps.version.outputs.skip != 'true'
+        run: dotnet publish -c Release -r win-x64 --self-contained false -p:PublishSingleFile=true -p:Version=${{ steps.version.outputs.full }} -o publish
 
       - name: Package
+        if: steps.version.outputs.skip != 'true'
         shell: pwsh
         run: |
           $stage = "stage/ClaudeSwitcher"
           New-Item -ItemType Directory -Force "$stage/source" | Out-Null
           Copy-Item publish/ClaudeSwitcher.exe, README.md, profiles.example.json $stage
           Copy-Item *.cs, ClaudeSwitcher.csproj "$stage/source"
-          Compress-Archive -Path stage/ClaudeSwitcher -DestinationPath "claude-switcher-$env:VERSION.zip"
+          Compress-Archive -Path stage/ClaudeSwitcher -DestinationPath "claude-switcher-${{ steps.version.outputs.full }}.zip"
 
-      - name: Create the release
+      - name: Publish the release
+        if: steps.version.outputs.skip != 'true'
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          $tag = "${{ github.ref_name }}"
-          $zip = "claude-switcher-$env:VERSION.zip"
-          gh release view $tag *> $null
-          if ($LASTEXITCODE -eq 0) {
-            # Made by hand on GitHub (Draft a new release): just add the zip.
+          $full = "${{ steps.version.outputs.full }}"
+          $tag = "v$full"
+          $zip = "claude-switcher-$full.zip"
+          if ("${{ steps.version.outputs.existing }}" -eq "true") {
             gh release upload $tag $zip --clobber
           } else {
-            $flags = @("--title", "Claude Switcher $($tag.TrimStart('v'))", "--generate-notes", "--verify-tag")
-            if ($tag.Contains('-')) { $flags += "--prerelease" }
+            $flags = @("--title", "Claude Switcher $full", "--generate-notes", "--target", "${{ github.sha }}")
+            if ($full.Contains('-')) { $flags += "--prerelease" } else { $flags += "--latest" }
+            if ("${{ github.ref }}".StartsWith("refs/tags/")) { $flags += "--verify-tag" }
             gh release create $tag $zip @flags
           }
           exit $LASTEXITCODE
